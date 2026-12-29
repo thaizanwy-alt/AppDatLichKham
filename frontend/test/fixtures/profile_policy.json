@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "required": [
+    "name",
+    "birthDate",
+    "gender",
+    "phone",
+    "address"
+  ],
+  "labels": {
+    "name": "Họ và tên",
+    "birthDate": "Ngày sinh",
+    "gender": "Giới tính",
+    "phone": "Số điện thoại",
+    "address": "Địa chỉ liên hệ",
+    "cccd": "CCCD",
+    "hasBhyt": "Tình trạng BHYT",
+    "bhyt": "Mã thẻ BHYT",
+    "email": "Email",
+    "avatar": "Ảnh đại diện"
+  },
+  "maxLengths": {
+    "name": 100,
+    "address": 255,
+    "phone": 30,
+    "cccd": 12,
+    "bhyt": 15,
+    "email": 255,
+    "avatar": 255
+  },
+  "namePattern": "^[\\p{L}\\p{M} .’'\\-]+$",
+  "phonePattern": "^\\+?[0-9]{8,15}$",
+  "cccdPattern": "^[0-9]{12}$",
+  "bhytPattern": "^(?:[0-9]{10}|[A-Z0-9]{15})$",
+  "genders": [
+    "male",
+    "female",
+    "other"
+  ],
+  "earliestBirthDate": "1900-01-01"
+}

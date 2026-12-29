@@ -1,0 +1,65 @@
+# Cổng loopback cho Android qua adb reverse và Chrome. PostgreSQL chỉ có mạng Compose.
+services:
+  db:
+    image: medai13/db:r4
+    pull_policy: never
+    environment:
+      POSTGRES_DB: smart_healthcare_auth_test_20261229_204734
+      POSTGRES_PASSWORD: ${R4_DB:?setup}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      # PostgreSQL 18 tự tạo thư mục con theo phiên bản, giữ cả thư mục cha.
+      - pg:/var/lib/postgresql
+      - ./medai_demo.sql:/docker-entrypoint-initdb.d/01.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d $$POSTGRES_DB && psql -U postgres -d $$POSTGRES_DB -Atc 'SELECT count(*) FROM medai_schema_history' | grep -qx 5"]
+      interval: 3s
+      timeout: 6s
+      retries: 40
+  api:
+    image: medai13/api:r4final
+    pull_policy: never
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USERNAME: postgres
+      DB_NAME: smart_healthcare_auth_test_20261229_204734
+      SMART_HEALTHCARE_TEST_DATABASE: smart_healthcare_auth_test_20261229_204734
+      DB_PASSWORD: ${R4_DB:?setup}
+      JWT_SECRET: ${R4_SESSION:?setup}
+      JWT_ACCESS_TTL_SECONDS: "3600"
+      SMART_HEALTHCARE_CONTAINER_DEMO: "6b"
+      NODE_ENV: test
+      MEDAI_SKIN_DEMO: v3
+      AI_TEXT_SUMMARY_MODE: mock
+      AI_TEXT_EXTERNAL_ENABLED: "0"
+      API_HOST: 0.0.0.0
+      API_PORT: "3000"
+      STORAGE_ROOT: /private
+      PDF_FONT_REGULAR: /srv/medai/fonts/Roboto-regular.ttf
+      PDF_FONT_BOLD: /srv/medai/fonts/Roboto-bold.ttf
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - files:/private
+      - ./seed:/seed:ro
+    ports: ["127.0.0.1:3396:3000"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/hello').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 4s
+      timeout: 6s
+      retries: 40
+  web:
+    image: medai13/admin:r4
+    pull_policy: never
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:8136:80"]
+    healthcheck:
+      test: ["CMD-SHELL","wget -qO- http://127.0.0.1/api/hello >/dev/null && test -s /usr/share/nginx/html/main.dart.js"]
+      interval: 4s
+      retries: 35
+volumes:
+  pg:
+  files:

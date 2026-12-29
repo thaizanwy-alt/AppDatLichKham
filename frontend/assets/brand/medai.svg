@@ -1,0 +1,16 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="512" height="512" fill="#E5E5E5"/>
+<g id="MedAI &#194;&#183; Icon master &#194;&#183; vector" clip-path="url(#clip0_0_1)">
+<g id="background">
+<path id="Vector" d="M512 0H0V512H512V0Z" fill="#006A60"/>
+</g>
+<g id="medical-care-mark">
+<path id="Vector_2" d="M240 145H272C280 145 284 149 284 157V208H332C340 208 344 212 344 220V252C344 260 340 264 332 264H284V345C330 336 361 307 361 270C361 262 367 256 375 256C383 256 389 262 389 270C389 331 330 376 256 376C182 376 123 331 123 270C123 262 129 256 137 256C145 256 151 262 151 270C151 307 182 336 228 345V264H180C172 264 168 260 168 252V220C168 212 172 208 180 208H228V157C228 149 232 145 240 145Z" fill="white"/>
+</g>
+</g>
+<defs>
+<clipPath id="clip0_0_1">
+<rect width="512" height="512" fill="white"/>
+</clipPath>
+</defs>
+</svg>

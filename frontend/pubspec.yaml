@@ -1,0 +1,52 @@
+name: frontend
+description: "A new Flutter project."
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+version: 1.0.0-doctorfinal2+34
+
+environment:
+  sdk: ^3.10.7
+
+# 🌟 TẤT CẢ THƯ VIỆN ĐƯỢC GOM GỌN VÀO ĐÂY ĐÚNG CHUẨN
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  google_fonts: ^8.1.0
+  flutter_staggered_animations: ^1.1.1
+  flutter_staggered_grid_view: ^0.7.0
+  http: ^1.2.0                 # Đã cập nhật lên bản mới cho Quý
+  url_launcher: ^6.3.2
+  shared_preferences: ^2.5.5   # 🌟 THÊM DÒNG NÀY VÀO ĐÂY (THẲNG HÀNG)
+  flutter_secure_storage: 11.2.0
+  file_saver: 0.4.0
+  web: 1.1.1
+  image_picker: 1.2.2
+  pdfx: 2.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+# VÙNG CẤU HÌNH CỦA FLUTTER
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/patient/clinic-demo.png
+    - assets/auth/admin-decoration.png
+    - assets/auth/roboto_license.txt
+    - assets/doctor/
+    - assets/brand/
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/auth/roboto-regular.ttf
+        - asset: assets/auth/roboto-medium.ttf
+          weight: 500
+        - asset: assets/auth/roboto-bold.ttf
+          weight: 700
