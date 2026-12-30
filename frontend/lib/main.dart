@@ -51,11 +51,13 @@ import 'widgets/notifications_screen.dart';
 //     );
 //   }
 // }
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
 import 'models/auth_model.dart';
 import 'services/api_client.dart';
+import 'services/api_config.dart';
 import 'services/auth_service.dart';
 import 'services/token_store.dart';
 import 'views/doctor/doctor_main_screen.dart';
@@ -77,10 +79,25 @@ Widget verifiedRoleHome(AccountIdentity account) => switch (account.role) {
 };
 
 const patientWeb = kIsWeb && bool.fromEnvironment('PATIENT_WEB');
+const adminOnlyWeb = kIsWeb && bool.fromEnvironment('ADMIN_ONLY_WEB');
+
+class _MedAiScrollBehavior extends MaterialScrollBehavior {
+  const _MedAiScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.trackpad,
+  };
+}
 
 // Khởi tạo Flutter trước khi ứng dụng đọc phiên và kết nối dịch vụ.
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ApiConfig.loadOverride();
 
   runApp(const MyApp());
 }
@@ -89,11 +106,13 @@ class MyApp extends StatefulWidget {
   final AuthService? auth;
   final Widget Function(AccountIdentity)? roleHomeBuilder;
   final bool adminWeb;
+  final bool allowAdminLogin;
   const MyApp({
     super.key,
     this.auth,
     this.roleHomeBuilder,
-    this.adminWeb = kIsWeb && !patientWeb,
+    this.adminWeb = adminOnlyWeb,
+    this.allowAdminLogin = kIsWeb && !patientWeb,
   });
   @override
   State<MyApp> createState() => _MyAppState();
@@ -118,6 +137,8 @@ class _MyAppState extends State<MyApp> {
         ? const {AccountRole.admin}
         : patientWeb
         ? const {AccountRole.patient}
+        : widget.allowAdminLogin
+        ? const {AccountRole.patient, AccountRole.doctor, AccountRole.admin}
         : const {AccountRole.patient, AccountRole.doctor},
   );
 
@@ -133,6 +154,7 @@ class _MyAppState extends State<MyApp> {
       animation: auth,
       builder: (context, _) => MaterialApp(
         key: ValueKey(auth.navigationEpoch),
+        scrollBehavior: const _MedAiScrollBehavior(),
         locale: const Locale('vi', 'VN'),
         supportedLocales: const [Locale('vi', 'VN')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -140,7 +162,7 @@ class _MyAppState extends State<MyApp> {
           data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
           child: child!,
         ),
-        title: 'Medical App - Patient Portal',
+        title: 'MedAI · Phòng khám thông minh',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -194,7 +216,10 @@ class _MyAppState extends State<MyApp> {
     if (account == null) {
       _patientOwnHeader = true;
       if (patientWeb) return const LoginScreen(role: AccountRole.patient);
-      return LoginPortal(adminWeb: widget.adminWeb);
+      return LoginPortal(
+        adminWeb: widget.adminWeb,
+        allowAdminLogin: widget.allowAdminLogin,
+      );
     }
     final home =
         widget.roleHomeBuilder?.call(account) ??

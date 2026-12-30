@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'appointment_pdf_screen.dart';
 import 'care_panel.dart';
 import 'patient_offer.dart';
@@ -17,6 +18,7 @@ import 'booking_actions.dart';
 import 'api_error.dart';
 import 'clinic_text_field.dart';
 import 'result_versions.dart';
+import 'status_notice.dart';
 import 'pdf_download.dart';
 import 'followup_screens.dart';
 import 'patient_surface.dart';
@@ -39,12 +41,11 @@ class _VisitDetailState extends State<VisitDetailScreen>
   bool _checkingAccess = false;
   bool _foreground = true;
 
-  // A handover can be accepted on another device. A cached visit is not
-  // evidence of continued access. Do not replace unsaved notes on success.
-  // Kiểm lại quyền khi màn còn mở để thu hồi nội dung sau chuyển giao.
+  // A handover or cancellation can happen on another device. Poll silently
+  // while the screen is visible without replacing unsaved notes.
+  // Kiểm lại quyền và trạng thái khi màn còn mở để đồng bộ ngay thay đổi từ máy chủ.
   Future<void> _checkAccess() async {
     if (!mounted ||
-        !widget.isDoctor ||
         _visit == null ||
         _loading ||
         _busy ||
@@ -53,17 +54,108 @@ class _VisitDetailState extends State<VisitDetailScreen>
         ModalRoute.of(context)?.isCurrent == false)
       return;
     final snapshot = _visit;
-    final appointment = snapshot!['appointment'];
-    if (appointment['confirmCondition'] == 2) return;
+    final appointment = snapshot!['appointment'] as Map;
+    final status =
+        appointment['workflowStatus'] ?? appointment['confirmCondition'];
+    if (widget.isDoctor &&
+        const [2, 3, -1, -2].contains(appointment['confirmCondition'])) {
+      return;
+    }
+    if (!widget.isDoctor &&
+        ![0, 1, 4, 5, 6].contains(status) &&
+        appointment['coordination'] == null &&
+        (appointment['care'] == null || appointment['care'] == 'CLOSED')) {
+      return;
+    }
     final id = widget.appointmentId;
     final auth = ApiService.auth;
     final epoch = auth.navigationEpoch;
     final read = _read;
     _checkingAccess = true;
     try {
-      await ApiService.getVisit(id);
+      final fresh = await ApiService.getVisit(id);
+      if (!mounted ||
+          !identical(auth, ApiService.auth) ||
+          epoch != auth.navigationEpoch ||
+          read != _read ||
+          !identical(snapshot, _visit)) {
+        return;
+      }
+      final next = fresh['appointment'] as Map?;
+      if (next == null || next['id'] != id) return;
+      final changed =
+          next['revision'] != appointment['revision'] ||
+          next['confirmCondition'] != appointment['confirmCondition'] ||
+          next['workflowStatus'] != appointment['workflowStatus'] ||
+          next['cancelSource'] != appointment['cancelSource'] ||
+          next['apTime'] != appointment['apTime'] ||
+          next['doctorId'] != appointment['doctorId'] ||
+          next['care'] != appointment['care'] ||
+          jsonEncode(next['coordination']) !=
+              jsonEncode(appointment['coordination']) ||
+          (fresh['events'] as List?)?.length !=
+              (snapshot['events'] as List?)?.length;
+      if (changed) {
+        final prevCondition = appointment['confirmCondition'];
+        final nextCondition = next['confirmCondition'];
+        final nextCancelSource = next['cancelSource'];
+        setState(() {
+          _visit = fresh;
+          _watchAccess();
+          if (widget.isDoctor && _dirty) {
+            _reviewServer = true;
+          } else if (widget.isDoctor && !_dirty) {
+            final e = fresh['encounter'] as Map?;
+            _observations.text = e?['observations'] ?? '';
+            _conclusion.text = e?['conclusion'] ?? '';
+            _instructions.text = e?['instructions'] ?? '';
+            _draftLoaded = true;
+          }
+        });
+        if (prevCondition != nextCondition) {
+          if (widget.isDoctor &&
+              nextCondition == -2 &&
+              nextCancelSource == 'SELF') {
+            showStatusNotice(
+              context,
+              tone: NoticeTone.danger,
+              title: 'Bệnh nhân đã hủy lịch #$id',
+              detail: 'Trạng thái lượt khám đã được cập nhật.',
+            );
+          } else if (!widget.isDoctor) {
+            if (prevCondition == 0 &&
+                (nextCondition == 1 || nextCondition == 4)) {
+              showStatusNotice(
+                context,
+                tone: NoticeTone.success,
+                title: 'Bác sĩ đã chấp nhận lịch #$id',
+                detail: 'Bạn có thể đến khám đúng khung giờ đã hẹn.',
+              );
+            } else if (prevCondition == 0 && nextCondition == -1) {
+              showStatusNotice(
+                context,
+                tone: NoticeTone.danger,
+                title: 'Bác sĩ đã từ chối lịch #$id',
+                detail: 'Xem lý do từ chối trong chi tiết lượt khám.',
+              );
+            } else if (nextCondition == -2 && nextCancelSource != 'SELF') {
+              showStatusNotice(
+                context,
+                tone: NoticeTone.danger,
+                title: nextCancelSource == 'DOCTOR'
+                    ? 'Bác sĩ đã hủy lịch #$id'
+                    : 'Cơ sở khám đã hủy lịch #$id',
+                detail: 'Xem lý do hủy trong chi tiết lượt khám.',
+              );
+            }
+          }
+        }
+        ApiService.appointmentChanges.value++;
+        if (!widget.isDoctor) unawaited(ApiService.notificationCount.refresh());
+      }
     } on ApiFailure catch (e) {
       if (!mounted ||
+          !widget.isDoctor ||
           !identical(auth, ApiService.auth) ||
           epoch != auth.navigationEpoch ||
           read != _read ||
@@ -88,19 +180,40 @@ class _VisitDetailState extends State<VisitDetailScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) unawaited(_checkAccess());
+    if (_foreground) {
+      _watchAccess();
+      unawaited(_checkAccess());
+    } else {
+      _accessTimer?.cancel();
+      _accessTimer = null;
+    }
   }
 
   void _watchAccess() {
     _accessTimer?.cancel();
-    if (!widget.isDoctor || _visit == null) return;
-    final appointment = _visit!['appointment'];
-    if (appointment['confirmCondition'] == 2) return;
-    final transfer = appointment['care'];
-    // Refresh more often once a handover is in progress. A full reload
-    // already checks access, so start the interval again after each read.
+    _accessTimer = null;
+    if (_visit == null || !_foreground) return;
+    final appointment = _visit!['appointment'] as Map;
+    if (widget.isDoctor) {
+      if (const [2, 3, -1, -2].contains(appointment['confirmCondition'])) return;
+      final transfer = appointment['care'];
+      // Refresh more often once a handover is in progress. A full reload
+      // already checks access, so start the interval again after each read.
+      _accessTimer = Timer.periodic(
+        Duration(seconds: transfer != null && transfer != 'PAUSED' ? 8 : 12),
+        (_) => unawaited(_checkAccess()),
+      );
+      return;
+    }
+    final status =
+        appointment['workflowStatus'] ?? appointment['confirmCondition'];
+    final active =
+        [0, 1, 4, 5, 6].contains(status) ||
+        appointment['coordination'] != null ||
+        (appointment['care'] != null && appointment['care'] != 'CLOSED');
+    if (!active) return;
     _accessTimer = Timer.periodic(
-      Duration(seconds: transfer != null && transfer != 'PAUSED' ? 8 : 20),
+      const Duration(seconds: 8),
       (_) => unawaited(_checkAccess()),
     );
   }
@@ -417,14 +530,51 @@ class _VisitDetailState extends State<VisitDetailScreen>
           'instructions': _instructions.text,
         },
       });
-      if (mounted)
+      if (mounted) {
         setState(() {
           _visit = data;
           _dirty = _reviewServer = false;
           _showRequired = false;
         });
+        _watchAccess();
+        if (action == 'confirm') {
+          showStatusNotice(
+            context,
+            tone: NoticeTone.success,
+            title: 'Đã chấp nhận lịch hẹn #${widget.appointmentId}',
+            detail: 'Đã gửi thông báo xác nhận cho bệnh nhân.',
+          );
+        } else if (action == 'reject') {
+          showStatusNotice(
+            context,
+            tone: NoticeTone.danger,
+            title: 'Đã từ chối lịch hẹn #${widget.appointmentId}',
+            detail: 'Đã gửi thông báo kèm lý do cho bệnh nhân.',
+          );
+        } else if (action == 'cancel') {
+          showStatusNotice(
+            context,
+            tone: NoticeTone.danger,
+            title: 'Đã hủy lịch hẹn #${widget.appointmentId}',
+            detail: 'Đã gửi thông báo hủy kèm lý do cho bệnh nhân.',
+          );
+        }
+      }
     } catch (e) {
       if (mounted) {
+        if (action == 'cancel' && e is ApiFailure && e.status == 409) {
+          await _load();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Lịch hẹn vừa thay đổi trên thiết bị khác. Đã tải lại trạng thái mới.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
         setState(() {
           _error = apiErrorText(e);
           if (e is ApiFailure && e.status == 409) {
@@ -506,6 +656,16 @@ class _VisitDetailState extends State<VisitDetailScreen>
             onPressed: _busy || p['canMiss'] != true ? null : _missed,
             child: const Text('Đánh dấu vắng mặt'),
           ),
+          if (p['canDoctorCancel'] == true)
+            OutlinedButton.icon(
+              key: const ValueKey('doctor-cancel-confirmed'),
+              onPressed: _busy ? null : _cancelConfirmed,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Hủy lịch hẹn'),
+            ),
         ],
         if (!ready || waiting)
           TextButton(
@@ -559,6 +719,22 @@ class _VisitDetailState extends State<VisitDetailScreen>
     await Future<void>.delayed(const Duration(milliseconds: 300));
     controller.dispose();
     if (reason != null && mounted) await _action('reject', reason: reason);
+  }
+
+  // Cho phép bác sĩ hủy trực tiếp lịch đã xác nhận (chưa tiếp nhận) kèm lý do bắt buộc.
+  Future<void> _cancelConfirmed() async {
+    if (_busy || _confirming) return;
+    _confirming = true;
+    String? reason;
+    try {
+      reason = await showDialog<String>(
+        context: context,
+        builder: (_) => const _DoctorCancelDialog(),
+      );
+    } finally {
+      _confirming = false;
+    }
+    if (reason != null && mounted) await _action('cancel', reason: reason);
   }
 
   Future<void> _proposal() async {
@@ -747,9 +923,12 @@ class _VisitDetailState extends State<VisitDetailScreen>
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 760),
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
+                    child: RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        children: [
                         if (widget.isDoctor)
                           Text(
                             '${v['patient']?['name'] ?? ''}',
@@ -933,8 +1112,10 @@ class _VisitDetailState extends State<VisitDetailScreen>
                             '${appointmentStatus(-2, a['cancelSource'])}.${a['cancelledAt'] == null ? '' : ' Đã ghi nhận thời điểm hủy.'}',
                           ),
                         for (final event in v['events'] as List)
-                          if (event['action'] == 'CANCELLED' &&
-                              event['reason'] != null)
+                          if ((event['action'] == 'CANCELLED' ||
+                                  event['action'] == 'CLINIC_CANCEL') &&
+                              event['reason'] != null &&
+                              event['reason'].toString().trim().isNotEmpty)
                             Text('Lý do hủy: ${event['reason']}'),
                         if (state == 1 && !widget.isDoctor)
                           const Text('Đang chờ tiếp nhận'),
@@ -1335,6 +1516,7 @@ class _VisitDetailState extends State<VisitDetailScreen>
                     ),
                   ),
                 ),
+              ),
         ),
       ),
     );
@@ -1443,5 +1625,64 @@ class _EncounterReview extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+class _DoctorCancelDialog extends StatefulWidget {
+  const _DoctorCancelDialog();
+
+  @override
+  State<_DoctorCancelDialog> createState() => _DoctorCancelDialogState();
+}
+
+class _DoctorCancelDialogState extends State<_DoctorCancelDialog> {
+  final _controller = TextEditingController();
+  bool _valid = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Hủy lịch hẹn đã xác nhận'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        const Text(
+          'Lịch hẹn sẽ chuyển sang trạng thái Đã hủy và gửi thông báo kèm lý do cho bệnh nhân.',
+        ),
+        ClinicTextField(
+          key: const ValueKey('doctor-cancel-reason'),
+          controller: _controller,
+          maxLength: 2000,
+          maxLines: 3,
+          onChanged: (value) {
+            final next = value.trim().isNotEmpty;
+            if (next != _valid) setState(() => _valid = next);
+          },
+          decoration: const InputDecoration(
+            labelText: 'Lý do hủy (bắt buộc)',
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Quay lại'),
+      ),
+      FilledButton(
+        onPressed: !_valid
+            ? null
+            : () => Navigator.pop(context, _controller.text.trim()),
+        child: const Text('Xác nhận hủy lịch'),
+      ),
+    ],
   );
 }

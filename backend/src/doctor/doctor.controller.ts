@@ -2,6 +2,7 @@ import { VisitService } from '../visits/visit.service';
 import {
   VisitActionDto,
   RejectVisitDto,
+  CancelVisitDto,
   EncounterDto,
 } from '../visits/visit.dto';
 import {
@@ -173,6 +174,18 @@ export class DoctorController {
   ) {
     return this.visits
       .action(appointmentId, user, 'REJECTED', rejectDto)
+      .then((v) => v.appointment);
+  }
+
+  @Access('doctor-appointment')
+  @Post('/cancel-appointment/:id')
+  cancelAppointment(
+    @Body() cancelDto: CancelVisitDto,
+    @Param('id', ParseIntPipe) appointmentId: number,
+    @CurrentUser() user: Principal,
+  ) {
+    return this.visits
+      .action(appointmentId, user, 'CLINIC_CANCEL', cancelDto)
       .then((v) => v.appointment);
   }
 

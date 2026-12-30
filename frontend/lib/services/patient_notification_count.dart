@@ -57,7 +57,7 @@ class PatientNotificationCount extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     if (!_disposed && _identity != null && _foreground && _visible.isNotEmpty) {
-      _timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
+      _timer = Timer.periodic(const Duration(seconds: 8), (_) => refresh());
     }
   }
 

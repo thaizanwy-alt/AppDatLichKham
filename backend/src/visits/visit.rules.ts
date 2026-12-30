@@ -17,6 +17,7 @@ export const VISIT_MESSAGES = {
     'Chưa đủ điều kiện hoặc đã quá thời gian thao tác. Hãy tải lại lịch.',
   INVALID_VISIT_STATE: 'Trạng thái lịch không cho phép thao tác này.',
   REJECTION_REASON_REQUIRED: 'Vui lòng ghi lý do từ chối (1–2000 ký tự).',
+  CANCEL_REASON_REQUIRED: 'Vui lòng ghi lý do hủy lịch (1–2000 ký tự).',
   INCOMPLETE_ENCOUNTER:
     'Vui lòng nhập đủ ghi nhận thăm khám, kết luận và hướng xử trí/lời dặn.',
   ENCOUNTER_LOCKED:

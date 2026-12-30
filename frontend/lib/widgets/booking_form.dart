@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -9,6 +10,7 @@ import '../models/doctor_model.dart';
 import '../services/api_service.dart';
 import '../services/ai_api.dart';
 import '../services/api_client.dart';
+import '../services/skin_photo.dart';
 import 'api_error.dart';
 import 'booking_selector.dart';
 import 'clinic_text_field.dart';
@@ -234,18 +236,27 @@ class _BookingFormState extends State<BookingForm> {
       if (file == null || !_sameSession(epoch)) return;
       final size = await file.length();
       if (!_sameSession(epoch)) return;
-      if (size == 0 || size > 5 * 1024 * 1024) {
+      final ceiling = kIsWeb ? webPreNormalizeLimit : photoLimit;
+      if (size == 0 || size > ceiling) {
         setState(
-          () => _error = 'Chọn tệp ảnh có dung lượng từ 1 byte đến 5 MB.',
+          () => _error = kIsWeb
+              ? 'Chọn tệp ảnh gốc tối đa 15 MB.'
+              : 'Chọn tệp ảnh có dung lượng từ 1 byte đến 5 MB.',
         );
         return;
       }
-      final bytes = await file.readAsBytes();
+      final raw = await file.readAsBytes();
+      if (!_sameSession(epoch)) return;
+      final bytes = kIsWeb ? await privatePixels(raw) : raw;
       if (!_sameSession(epoch)) return;
       setState(() {
         _photo = bytes;
         _uploadedPhoto = null;
       });
+    } on FormatException catch (e) {
+      if (_sameSession(epoch)) {
+        setState(() => _error = e.message);
+      }
     } catch (_) {
       if (_sameSession(epoch)) {
         setState(() => _error = 'Không mở được ảnh. Hãy thử chọn lại.');

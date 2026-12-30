@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../widgets/admin_coordination.dart';
 import 'package:flutter/material.dart';
 
@@ -18,11 +19,18 @@ class AdminMainScreen extends StatefulWidget {
   State<AdminMainScreen> createState() => _AdminMainScreenState();
 }
 
-class _AdminMainScreenState extends State<AdminMainScreen> {
-  late Future<dynamic> _summary;
+class _AdminMainScreenState extends State<AdminMainScreen>
+    with WidgetsBindingObserver {
+  Map? _data;
+  Object? _error;
+  bool _loading = true;
+  bool _foreground = true;
+  bool _polling = false;
+  int _request = 0;
+  Timer? _pollTimer;
   String? _date;
 
-  Future<dynamic> _load() => ApiService.auth.api.json(
+  Future<dynamic> _fetchSummary() => ApiService.auth.api.json(
     'GET',
     '/admin/summary',
     query: _date == null ? null : {'date': _date!},
@@ -31,17 +39,81 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
   @override
   void initState() {
     super.initState();
-    _summary = _load();
+    WidgetsBinding.instance.addObserver(this);
+    _schedulePoll();
+    unawaited(_load());
   }
 
-  void _reload() {
-    final summary = _load();
-    // FutureBuilder can only subscribe when the next frame builds.
-    summary.ignore();
-    setState(() {
-      _summary = summary;
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground) unawaited(_load(silent: _data != null));
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_load(silent: true));
+      }
     });
   }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!mounted) return;
+    if (silent && (_loading || _polling)) return;
+    final auth = ApiService.auth;
+    if (!auth.hasSession) return;
+    final epoch = auth.navigationEpoch;
+    final request = ++_request;
+    if (silent) {
+      _polling = true;
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final result = await _fetchSummary();
+      if (!mounted ||
+          request != _request ||
+          !auth.hasSession ||
+          auth.navigationEpoch != epoch) {
+        return;
+      }
+      setState(() {
+        _data = result as Map?;
+        _error = null;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || request != _request) return;
+      if (!silent) {
+        setState(() {
+          _data = null;
+          _error = error;
+          _loading = false;
+        });
+      }
+    } finally {
+      if (silent) _polling = false;
+    }
+  }
+
+  void _reload() => unawaited(_load());
 
   // Dùng ngày vừa chọn để tải lại tổng quan theo cùng mốc lọc.
   Future<void> _pickDate() async {
@@ -68,34 +140,43 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: adminBackground,
-    body: AdminContentWidth(
-      child: ListView(
-        padding: adminPagePadding,
-        children: [
-          FutureBuilder(
-            future: _summary,
-            builder: (context, snapshot) {
-              final waiting =
-                  snapshot.connectionState == ConnectionState.waiting;
-              final data = waiting || snapshot.hasError
-                  ? null
-                  : snapshot.data as Map?;
-              final today = bookingDate(clinicNow());
-              final date = data?['date'] as String? ?? _date ?? today;
-              final dayLabel = date.split('-').reversed.join('/');
-              final statuses = data?['statuses'] as List? ?? const [];
-              final type = Theme.of(context).textTheme;
-              return Column(
+  Widget build(BuildContext context) {
+    final waiting = _loading;
+    final data = waiting || _error != null ? null : _data;
+    final today = bookingDate(clinicNow());
+    final date = data?['date'] as String? ?? _date ?? today;
+    final dayLabel = date.split('-').reversed.join('/');
+    final statuses = data?['statuses'] as List? ?? const [];
+    final type = Theme.of(context).textTheme;
+    return Scaffold(
+      backgroundColor: adminBackground,
+      body: AdminContentWidth(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: adminPagePadding,
+            children: [
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Tổng quan Admin',
-                    style: type.titleLarge?.copyWith(
-                      color: adminInk,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Tổng quan Admin',
+                          style: type.titleLarge?.copyWith(
+                            color: adminInk,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Làm mới tổng quan',
+                        onPressed: _loading ? null : _reload,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -111,9 +192,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                   ),
                   const SizedBox(height: 10),
                   if (waiting) const LinearProgressIndicator(color: adminTeal),
-                  if (snapshot.hasError)
+                  if (_error != null)
                     ApiErrorPanel(
-                      message: apiErrorText(snapshot.error!),
+                      message: apiErrorText(_error!),
                       retry: _reload,
                     ),
                   _OverviewTile(
@@ -190,10 +271,8 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
                     },
                   ),
                 ],
-              );
-            },
-          ),
-          const SizedBox(height: 20),
+              ),
+              const SizedBox(height: 20),
           AdminSurface(
             child: Column(
               children: [
@@ -244,10 +323,12 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
               ],
             ),
           ),
-        ],
+            ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _OverviewTile extends StatelessWidget {

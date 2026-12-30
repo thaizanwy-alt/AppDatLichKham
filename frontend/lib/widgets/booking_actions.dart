@@ -6,6 +6,7 @@ import '../models/appointment_model.dart';
 
 import '../services/api_service.dart';
 import 'api_error.dart';
+import 'status_notice.dart';
 
 class BookingActions extends StatefulWidget {
   final Appointment appointment;
@@ -51,6 +52,14 @@ class _BookingActionsState extends State<BookingActions> {
         widget.appointment.id,
         revision: widget.appointment.revision,
       );
+      if (mounted) {
+        showStatusNotice(
+          context,
+          tone: NoticeTone.danger,
+          title: 'Đã hủy lịch hẹn #${widget.appointment.id}',
+          detail: 'Bác sĩ và phòng khám đã nhận được thông báo.',
+        );
+      }
       await widget.onChanged();
     } catch (error) {
       if (mounted)

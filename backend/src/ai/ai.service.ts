@@ -168,7 +168,7 @@ export async function normalizeAiImage(bytes?: Buffer) {
   try {
     const image = sharp(bytes, {
         limitInputPixels: 16000000,
-        failOn: 'warning',
+        failOn: 'error',
       }),
       meta = await image.metadata();
     if (
@@ -181,6 +181,7 @@ export async function normalizeAiImage(bytes?: Buffer) {
     return await image
       .rotate()
       .resize(2048, 2048, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
       .jpeg({ quality: 90 })
       .toBuffer({ resolveWithObject: true });
   } catch {

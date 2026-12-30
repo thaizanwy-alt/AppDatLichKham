@@ -11,7 +11,7 @@ import {
 import { DataSource, EntityManager } from 'typeorm';
 import { AccountEntity } from '../auth/account.entity';
 import { hashPassword } from '../auth/password';
-import { proofContentType } from './credential-proof';
+import { normalizeProof } from './credential-proof';
 import { DoctorEntity } from '../doctor/entities/doctor.entity';
 import { CreateDoctorDto } from '../doctor/dto/create-doctor.dto';
 import {
@@ -33,7 +33,7 @@ const accountJoin = `LEFT JOIN auth_account a ON a."doctorId"=d.id AND a.role='D
 const credentialFields = `id,kind,title,issuer,to_char("issuedOn",'YYYY-MM-DD') AS "issuedOn","isPublic"`;
 const appointmentFields = `a.id,(SELECT json_build_object('version',v.version,'issued',v.issued,'first',f.issued,'author',v.author,'status',d.status) FROM current_visit_result v JOIN visit_result_version f ON f.booking=v.booking AND f.version=1 JOIN visit_result_document d ON d.booking=v.booking AND d.version=v.version WHERE v.booking=a.id) AS "resultMeta",a."patientId",a."doctorId",p.name AS "patientName",
   COALESCE(d.name,a."doctorName") AS "doctorName",
-  to_char(a."apTime",'YYYY-MM-DD"T"HH24:MI:SS')||'+07:00' AS "apTime",a.care,(SELECT origin FROM cancel_source WHERE id=a.id) AS "cancelSource",a."confirmCondition",${phaseSql} AS "workflowStatus"`;
+  to_char(a."apTime",'YYYY-MM-DD"T"HH24:MI:SS')||'+07:00' AS "apTime",a.care,COALESCE((SELECT origin FROM cancel_source WHERE id=a.id),(SELECT 'DOCTOR' FROM appointment_event e WHERE a."confirmCondition"=-2 AND e."appointmentId"=a.id AND e."fromRevision"=a.revision-1 AND e.action='CLINIC_CANCEL' AND e.actor IS NOT NULL LIMIT 1)) AS "cancelSource",a."confirmCondition",${phaseSql} AS "workflowStatus"`;
 const appointmentJoins = `LEFT JOIN patient p ON p.id=a."patientId" LEFT JOIN doctor d ON d.id=a."doctorId"`;
 const patientFields = `p.id,p.name,to_char(p."birthDate",'YYYY-MM-DD') AS "birthDate",
   p.gender,p.phone,p.email,CASE WHEN ac.id IS NULL THEN 'UNLINKED' WHEN ac.active THEN 'ACTIVE' ELSE 'LOCKED' END AS "accountStatus"`;
@@ -170,7 +170,9 @@ export class AdminService {
   // Tra cứu theo mã cho quản trị viên, không cấp quyền mở hồ sơ chuyên môn.
   async appointment(id: number) {
     const [row] = await this.db.query<AppointmentItem[]>(
-      `SELECT ${appointmentFields},a.address FROM appointment a ${appointmentJoins}
+      `SELECT ${appointmentFields},a.address,
+      (SELECT e.reason FROM appointment_event e WHERE e."appointmentId"=a.id AND e.action IN ('CLINIC_CANCEL','CANCELLED','REJECTED') AND e.reason IS NOT NULL AND btrim(e.reason)<>'' ORDER BY e.id DESC LIMIT 1) AS "cancelReason"
+      FROM appointment a ${appointmentJoins}
       WHERE a.id=$1`,
       [id],
     );
@@ -476,13 +478,12 @@ export class AdminService {
 
   // Xác minh tệp thật trước khi thay minh chứng thuộc cặp bác sĩ và chứng chỉ.
   async setProof(doctorId: number, id: number, file?: { buffer: Buffer }) {
-    const bytes = file?.buffer;
-    const type = await proofContentType(bytes);
+    const proof = await normalizeProof(file?.buffer);
     await this.writeCredential(
       doctorId,
       `WITH updated AS (UPDATE doctor_credential SET proof=$3,"proofType"=$4
       WHERE "doctorId"=$1 AND id=$2 RETURNING id) SELECT id FROM updated`,
-      [id, bytes, type],
+      [id, proof.bytes, proof.contentType],
     );
     return { uploaded: true };
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import '../../models/appointment_model.dart';
 import '../../models/booking_time.dart';
@@ -8,6 +9,8 @@ import '../../widgets/api_error.dart';
 import '../../widgets/booking_form.dart';
 import '../../widgets/appointment_filter_sheet.dart';
 import '../../widgets/patient_surface.dart';
+import '../../widgets/notifications_screen.dart';
+import '../../widgets/status_notice.dart';
 import '../../widgets/visit_detail_screen.dart';
 import 'medical_history_screen.dart';
 
@@ -16,6 +19,7 @@ class AppointmentScreen extends StatefulWidget {
   patientId; // Compatibility only: API identity always comes from session.
   final int? initialBookingId;
   final ValueChanged<Appointment?>? onUpcoming;
+  final ValueListenable<bool>? activeListenable;
   final String? aiDiagnosisResult;
   const AppointmentScreen({
     super.key,
@@ -23,6 +27,7 @@ class AppointmentScreen extends StatefulWidget {
     this.aiDiagnosisResult,
     this.initialBookingId,
     this.onUpcoming,
+    this.activeListenable,
   });
   @override
   State<AppointmentScreen> createState() => _AppointmentScreenState();
@@ -36,10 +41,18 @@ class _AppointmentScreenState extends State<AppointmentScreen>
   AppointmentGroup _group = AppointmentGroup.upcoming;
   AppointmentFilter _filter = const AppointmentFilter();
   bool _loading = true;
+  bool _foreground = true;
+  bool _polling = false;
   String? _error;
   int _request = 0;
   int? _patient, _pinned;
   Timer? _clock;
+  Timer? _pollTimer;
+  Map<int, int?> _knownStatuses = {};
+  bool _hasLoadedOnce = false;
+  ({String title, String detail, NoticeTone tone, int appointmentId})?
+  _liveBanner;
+  bool get _isTabActive => widget.activeListenable?.value ?? true;
   @override
   void initState() {
     super.initState();
@@ -47,10 +60,43 @@ class _AppointmentScreenState extends State<AppointmentScreen>
     _auth = ApiService.auth;
     _patient = _auth.account?.patientId;
     _auth.addListener(_sessionChanged);
+    widget.activeListenable?.addListener(_onTabVisibilityChanged);
     WidgetsBinding.instance.addObserver(this);
     ApiService.appointmentChanges.addListener(_loadAppointments);
     ApiService.showNewBooking.addListener(_showUpcoming);
+    _schedulePoll();
     _loadAppointments();
+  }
+
+  @override
+  void didUpdateWidget(AppointmentScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeListenable != widget.activeListenable) {
+      oldWidget.activeListenable?.removeListener(_onTabVisibilityChanged);
+      widget.activeListenable?.addListener(_onTabVisibilityChanged);
+      _schedulePoll();
+    }
+  }
+
+  void _onTabVisibilityChanged() {
+    _schedulePoll();
+    if (_isTabActive && _foreground && mounted) {
+      unawaited(_loadAppointments(silent: true));
+    }
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground || !_isTabActive || _patient == null) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          _isTabActive &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_loadAppointments(silent: true));
+      }
+    });
   }
 
   void _showUpcoming() {
@@ -77,14 +123,20 @@ class _AppointmentScreenState extends State<AppointmentScreen>
       _filter = const AppointmentFilter();
       _group = AppointmentGroup.upcoming;
       _error = null;
+      _knownStatuses = {};
+      _hasLoadedOnce = false;
+      _liveBanner = null;
     });
     widget.onUpcoming?.call(null);
+    _schedulePoll();
     if (id != null) _loadAppointments();
   }
 
   @override
   void dispose() {
     _clock?.cancel();
+    _pollTimer?.cancel();
+    widget.activeListenable?.removeListener(_onTabVisibilityChanged);
     _auth.removeListener(_sessionChanged);
     WidgetsBinding.instance.removeObserver(this);
     ApiService.appointmentChanges.removeListener(_loadAppointments);
@@ -94,7 +146,9 @@ class _AppointmentScreenState extends State<AppointmentScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _loadAppointments();
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground && _isTabActive) _loadAppointments();
   }
 
   void _publishPreview() {
@@ -134,35 +188,113 @@ class _AppointmentScreenState extends State<AppointmentScreen>
   }
 
   // Giữ phạm vi bệnh nhân hiện tại khi làm mới danh sách sau khi xem chi tiết.
-  Future<void> _loadAppointments() async {
-    final request = ++_request, patient = _auth.account?.patientId;
+  Future<void> _loadAppointments({bool silent = false}) async {
     if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (silent && (_loading || _polling)) return;
+    final request = ++_request, patient = _auth.account?.patientId;
+    if (patient == null) return;
+    if (silent) {
+      _polling = true;
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final rows = await ApiService.getAppointments();
       if (mounted &&
           request == _request &&
           patient == _auth.account?.patientId) {
-        setState(() => _appointments = rows);
+        ({String title, String detail, NoticeTone tone, int appointmentId})?
+        detected;
+        if (_hasLoadedOnce) {
+          for (final a in rows) {
+            final prev = _knownStatuses[a.id];
+            if (prev == 0 &&
+                (a.confirmCondition == 1 || a.confirmCondition == 4)) {
+              detected = (
+                title: 'Bác sĩ đã chấp nhận lịch #${a.id}',
+                detail: '${a.displayDoctorName} · ${a.scheduleLabel}',
+                tone: NoticeTone.success,
+                appointmentId: a.id,
+              );
+              break;
+            }
+            if (prev == 0 && a.confirmCondition == -1) {
+              detected = (
+                title: 'Bác sĩ đã từ chối lịch #${a.id}',
+                detail: '${a.displayDoctorName} · ${a.scheduleLabel}',
+                tone: NoticeTone.danger,
+                appointmentId: a.id,
+              );
+              break;
+            }
+            if (prev != null &&
+                prev != -2 &&
+                a.confirmCondition == -2 &&
+                a.cancelSource != 'SELF') {
+              detected = (
+                title: a.cancelSource == 'DOCTOR'
+                    ? 'Bác sĩ đã hủy lịch #${a.id}'
+                    : 'Cơ sở khám đã hủy lịch #${a.id}',
+                detail: '${a.displayDoctorName} · ${a.scheduleLabel}',
+                tone: NoticeTone.danger,
+                appointmentId: a.id,
+              );
+              break;
+            }
+          }
+        }
+        _knownStatuses = {for (final a in rows) a.id: a.confirmCondition};
+        _hasLoadedOnce = true;
+        setState(() {
+          _appointments = rows;
+          if (silent) _error = null;
+          if (detected != null) _liveBanner = detected;
+        });
+        if (detected != null) {
+          final alert = detected;
+          unawaited(ApiService.notificationCount.refresh());
+          showStatusNotice(
+            context,
+            title: alert.title,
+            detail: alert.detail,
+            tone: alert.tone,
+            actionLabel: 'Xem',
+            onAction: () => _openVisit(alert.appointmentId),
+          );
+        }
         _scheduleTick();
       }
     } catch (e) {
-      if (mounted && request == _request) {
+      if (mounted && request == _request && !silent) {
         _clock?.cancel();
         widget.onUpcoming?.call(null);
         setState(() => _error = apiErrorText(e));
       }
     } finally {
-      if (mounted && request == _request) setState(() => _loading = false);
+      if (silent) {
+        _polling = false;
+      } else if (mounted && request == _request) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   Map<int, String> get _doctors => {
     for (final a in _appointments) a.doctorId: a.displayDoctorName,
   };
+  Future<void> _openVisit(int appointmentId) async {
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => VisitDetailScreen(appointmentId: appointmentId),
+      ),
+    );
+    if (mounted) await _loadAppointments();
+  }
   Future<void> _filters() async {
     final patient = _patient;
     final result = await showModalBottomSheet<AppointmentFilter>(
@@ -399,12 +531,26 @@ class _AppointmentScreenState extends State<AppointmentScreen>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: 8,
                       children: [
-                        const Text(
-                          'Lịch hẹn',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Lịch hẹn',
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            PatientNotificationBell(active: _isTabActive),
+                            IconButton(
+                              tooltip: 'Làm mới lịch hẹn',
+                              onPressed: _loading
+                                  ? null
+                                  : () => unawaited(_loadAppointments()),
+                              icon: const Icon(Icons.refresh),
+                            ),
+                          ],
                         ),
                         const Text(
                           'Theo dõi và quản lý các lượt khám.',
@@ -417,6 +563,18 @@ class _AppointmentScreenState extends State<AppointmentScreen>
                           label: const Text('Đặt lịch mới'),
                         ),
                         _controls(),
+                        if (_liveBanner case final banner?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: LiveStatusBanner(
+                              title: banner.title,
+                              detail: banner.detail,
+                              tone: banner.tone,
+                              onOpen: () => _openVisit(banner.appointmentId),
+                              onDismiss: () =>
+                                  setState(() => _liveBanner = null),
+                            ),
+                          ),
                         if (!_filter.isEmpty)
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,

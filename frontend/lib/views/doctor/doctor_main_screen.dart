@@ -51,7 +51,7 @@ class _DoctorMainScreenState extends State<DoctorMainScreen>
   // Theo dõi số lịch chờ duyệt trong thời gian ứng dụng hoạt động.
   void _startPolling() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
+    _timer = Timer.periodic(const Duration(seconds: 8), (_) => _refresh());
   }
 
   @override
@@ -107,6 +107,7 @@ class _DoctorMainScreenState extends State<DoctorMainScreen>
             ),
             const ClinicShiftScreen(),
             DoctorScheduleScreen(
+              active: _selectedIndex == 2,
               pendingRequest: _pendingRequest,
               refreshPending: _pending.refresh,
             ),

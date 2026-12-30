@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'web_token_store_stub.dart'
+    if (dart.library.js_interop) 'web_token_store.dart';
 
 abstract class TokenStore {
   Future<String?> read();
@@ -43,9 +45,13 @@ class LegacyAwareTokenStore implements TokenStore {
   final TokenStore delegate;
   LegacyAwareTokenStore(this.delegate);
   Future<void> _removeLegacyFlags() async {
-    final prefs = await SharedPreferences.getInstance();
-    for (final key in ['isLoggedIn', 'patientId', 'patientName']) {
-      await prefs.remove(key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in ['isLoggedIn', 'patientId', 'patientName']) {
+        await prefs.remove(key);
+      }
+    } catch (_) {
+      // Do not block session restore if legacy preference cleanup is unavailable.
     }
   }
 
@@ -65,5 +71,5 @@ class LegacyAwareTokenStore implements TokenStore {
 }
 
 TokenStore platformTokenStore() => LegacyAwareTokenStore(
-  kIsWeb ? MemoryTokenStore() : const NativeTokenStore(),
+  kIsWeb ? webTokenStore() : const NativeTokenStore(),
 );

@@ -6,6 +6,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { NestExpressApplication } from '@nestjs/platform-express'; // 🌟 THÊM MỚI: Thư viện quản lý app Express
 import { getDatabaseConnectionOptions } from './database/database.config';
 import { authConfig } from './auth/auth.config';
+import { trustProxySetting } from './auth/proxy';
 
 import { policy } from './visits/workflow';
 // Kiểm cấu hình và lịch sử schema trước khi lắng nghe, tránh phục vụ trên CSDL thiếu cột.
@@ -15,6 +16,7 @@ async function bootstrap() {
   getDatabaseConnectionOptions();
   authConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.set('trust proxy', trustProxySetting());
 
   try {
     await verifySchema(app.get(DataSource));
@@ -24,8 +26,17 @@ async function bootstrap() {
   }
   // Medical files are served only through the guarded appointment PDF endpoint.
 
-  // The Docker web client uses the same-origin /api proxy.
-  if (process.env.SMART_HEALTHCARE_CONTAINER_DEMO !== '6b') app.enableCors();
+  // The Docker web client uses the same-origin /api proxy; allow explicit CORS opt-in for LAN/tunnel hosts.
+  const corsOrigins = process.env.CORS_ORIGINS?.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (corsOrigins?.length) {
+    app.enableCors({
+      origin: corsOrigins.includes('*') ? true : corsOrigins,
+    });
+  } else if (process.env.SMART_HEALTHCARE_CONTAINER_DEMO !== '6b') {
+    app.enableCors();
+  }
 
   // 📝 GIỮ NGUYÊN: Cấu hình Swagger cũ của Quý
   const config = new DocumentBuilder()

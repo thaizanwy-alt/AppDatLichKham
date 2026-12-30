@@ -50,6 +50,7 @@ export function permissions(
   return {
     canCancel: editable && at - ms > (confirmed ? rules.cancel : 0),
     canReschedule: editable && at - ms > (confirmed ? rules.move : 0),
+    canDoctorCancel: waiting && !a.hasEncounter,
     canCheckIn: waiting && active && ms >= at - rules.early,
     canStart,
     canMiss: waiting && sameDay && !a.hasEncounter && ms >= at + rules.grace,
@@ -64,6 +65,7 @@ export function permissions(
 export type Action =
   | 'CONFIRMED'
   | 'REJECTED'
+  | 'CLINIC_CANCEL'
   | 'CHECKED_IN'
   | 'STARTED'
   | 'MISSED'
@@ -75,6 +77,10 @@ export function transition(a: Timing, action: Action, now: Date) {
   if (action === 'CONFIRMED' || action === 'REJECTED') {
     if (a.confirmCondition !== 0) throw new VisitError('INVALID_VISIT_STATE');
     return action === 'CONFIRMED' ? 1 : -1;
+  }
+  if (action === 'CLINIC_CANCEL') {
+    if (!p.canDoctorCancel) throw new VisitError('INVALID_VISIT_STATE');
+    return -2;
   }
   if (
     action === 'CHECKED_IN'

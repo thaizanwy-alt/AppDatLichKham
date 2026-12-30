@@ -67,9 +67,9 @@ class _AdminCredentialsScreenState extends State<AdminCredentialsScreen> {
               _proofId != null &&
                   error is ApiFailure &&
                   [400, 413, 415].contains(error.status)
-              ? 'Tệp không hợp lệ. Chọn PDF, JPEG hoặc PNG đọc được, tối đa 5 MB.'
+              ? 'Tệp không hợp lệ. Chọn PDF, JPEG, PNG hoặc WebP đọc được, tối đa 5 MB.'
               : error is PlatformException || error is MissingPluginException
-              ? 'Không mở được tệp. Chọn PDF, JPEG hoặc PNG tối đa 5 MB.'
+              ? 'Không mở được tệp. Chọn PDF, JPEG, PNG hoặc WebP tối đa 5 MB.'
               : apiErrorText(error);
         });
     } finally {
@@ -287,7 +287,9 @@ class _AdminCredentialsScreenState extends State<AdminCredentialsScreen> {
             ),
           ),
         if (!widget.archived)
-          const Text('Minh chứng riêng tư · PDF, JPEG hoặc PNG tối đa 5 MB'),
+          const Text(
+            'Minh chứng riêng tư · PDF, JPEG, PNG hoặc WebP tối đa 5 MB',
+          ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,

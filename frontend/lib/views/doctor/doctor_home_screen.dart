@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../widgets/care_panel.dart';
 import 'package:flutter/material.dart';
 
@@ -43,35 +44,66 @@ class _DoctorHomeScreenState extends State<DoctorHomeScreen>
   List<({Appointment appointment, String patient})> _appointments = [];
   Doctor? _doctor;
   bool _loading = true;
+  bool _foreground = true;
+  bool _polling = false;
   String? _error;
   int _request = 0;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ApiService.appointmentChanges.addListener(_onAppointmentChanges);
+    _schedulePoll();
     if (widget.active) _load();
   }
 
   @override
   void didUpdateWidget(DoctorHomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) _load();
+    if (widget.active != oldWidget.active) {
+      _schedulePoll();
+      if (widget.active) _load();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.active) _load();
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground && widget.active) _load();
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    ApiService.appointmentChanges.removeListener(_onAppointmentChanges);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  void _onAppointmentChanges() {
+    if (mounted && widget.active) unawaited(_load(silent: true));
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground || !widget.active) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          widget.active &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_load(silent: true));
+      }
+    });
+  }
+
   // Tính lại danh sách cần chú ý từ lịch thuộc bác sĩ đang đăng nhập.
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
+    if (silent && (_loading || _polling)) return;
     final auth = ApiService.auth;
     final epoch = auth.navigationEpoch;
     final doctorId = auth.account?.doctorId;
@@ -84,15 +116,21 @@ class _DoctorHomeScreenState extends State<DoctorHomeScreen>
         auth.navigationEpoch == epoch &&
         auth.account?.doctorId == doctorId;
 
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (silent) {
+      _polling = true;
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final profileRequest = ApiService.getDoctorProfile().then<Doctor?>(
-        (value) => value,
-        onError: (_) => null,
-      );
+      final profileRequest = silent && _doctor != null
+          ? Future<Doctor?>.value(_doctor)
+          : ApiService.getDoctorProfile().then<Doctor?>(
+              (value) => value,
+              onError: (_) => null,
+            );
       final data = await ApiService.getDoctorAppointments();
       final profile = await profileRequest;
       if (!current()) return;
@@ -116,14 +154,17 @@ class _DoctorHomeScreenState extends State<DoctorHomeScreen>
         _doctor = profile;
         _appointments = appointments;
         _loading = false;
+        if (silent) _error = null;
       });
     } catch (error) {
-      if (current()) {
+      if (current() && !silent) {
         setState(() {
           _error = apiErrorText(error);
           _loading = false;
         });
       }
+    } finally {
+      if (silent) _polling = false;
     }
   }
 
@@ -174,12 +215,15 @@ class _DoctorHomeScreenState extends State<DoctorHomeScreen>
           IconButton(
             tooltip: "Lượt cần xử lý",
             icon: const Icon(Icons.pending_actions),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const CareQueue(admin: false),
-              ),
-            ),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const CareQueue(admin: false),
+                ),
+              );
+              if (mounted) await _refresh();
+            },
           ),
           IconButton(
             onPressed: _refresh,

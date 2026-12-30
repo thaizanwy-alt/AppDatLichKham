@@ -1,13 +1,14 @@
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/patient_model.dart';
 import '../services/api_service.dart';
+import '../services/skin_photo.dart';
 import 'api_error.dart';
 
 const avatarMaxBytes = 2 * 1024 * 1024;
+const _webAvatarPreLimit = 10 * 1024 * 1024;
 
 abstract class AvatarPicker {
   Future<Uint8List?> choose();
@@ -32,6 +33,17 @@ class DeviceAvatarPicker implements AvatarPicker {
       requestFullMetadata: false,
     );
     if (file == null) return null;
+    if (kIsWeb) {
+      if (await file.length() > _webAvatarPreLimit) {
+        throw const FormatException('Ảnh tối đa 2 MB. Hãy chọn ảnh nhỏ hơn.');
+      }
+      return privatePixels(
+        await file.readAsBytes(),
+        maxDimension: 1024,
+        maxBytes: avatarMaxBytes,
+        tooLargeMessage: 'Ảnh tối đa 2 MB. Hãy chọn ảnh nhỏ hơn.',
+      );
+    }
     if (await file.length() > avatarMaxBytes)
       throw const FormatException('Ảnh tối đa 2 MB. Hãy chọn ảnh nhỏ hơn.');
     return file.readAsBytes();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:image_picker/image_picker.dart';
@@ -111,9 +112,15 @@ SymptomSummary reviewSkinStory(Map story) {
 }
 
 class SkinChat extends StatefulWidget {
-  const SkinChat({super.key, required this.onBack, this.picker});
+  const SkinChat({
+    super.key,
+    required this.onBack,
+    this.picker,
+    this.directGalleryOnWeb = kIsWeb,
+  });
   final VoidCallback onBack;
   final ImagePicker? picker;
+  final bool directGalleryOnWeb;
   @override
   State<SkinChat> createState() => _SkinChatState();
 }
@@ -228,6 +235,10 @@ class _SkinChatState extends State<SkinChat> {
 
   Future<void> menu() async {
     if (picking || bookingNow) return;
+    if (widget.directGalleryOnWeb) {
+      await pick(ImageSource.gallery);
+      return;
+    }
     final selection = await showModalBottomSheet<ImageSource>(
       context: context,
       useSafeArea: true,

@@ -1,9 +1,11 @@
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../services/ai_api.dart';
 import '../../services/api_service.dart';
+import '../../services/skin_photo.dart';
 import '../../widgets/api_error.dart';
 import '../../widgets/ai_report_card.dart';
 import '../../widgets/booking_form.dart';
@@ -223,9 +225,15 @@ class _AIChatScreenState extends State<AIChatScreen> {
     try {
       final f = await _picker.pickImage(source: source);
       if (f == null || !_valid(g)) return;
-      if (await f.length() > 5 * 1024 * 1024)
-        throw Exception('Ảnh tối đa 5 MB.');
-      final bytes = await f.readAsBytes();
+      final ceiling = kIsWeb ? webPreNormalizeLimit : photoLimit;
+      if (await f.length() > ceiling) {
+        throw FormatException(
+          kIsWeb ? 'Ảnh gốc tối đa 15 MB.' : 'Ảnh tối đa 5 MB.',
+        );
+      }
+      final raw = await f.readAsBytes();
+      if (!_valid(g)) return;
+      final bytes = kIsWeb ? await privatePixels(raw) : raw;
       if (!_valid(g)) return;
       setState(() {
         _photo = bytes;
@@ -233,6 +241,8 @@ class _AIChatScreenState extends State<AIChatScreen> {
         _pendingKey = null;
         _pendingText = null;
       });
+    } on FormatException catch (e) {
+      if (_valid(g)) setState(() => _error = e.message);
     } catch (e) {
       if (_valid(g))
         setState(

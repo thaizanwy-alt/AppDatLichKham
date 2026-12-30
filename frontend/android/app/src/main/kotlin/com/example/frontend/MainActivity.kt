@@ -24,7 +24,10 @@ class MainActivity : FlutterActivity() {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
-                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/jpeg", "image/png"))
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("application/pdf", "image/jpeg", "image/png", "image/webp")
+                        )
                     }
                     try {
                         pendingProof = result

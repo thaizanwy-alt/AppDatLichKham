@@ -7,7 +7,11 @@ import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AdminService } from './admin.service';
-import { PROOF_MAX_BYTES, proofContentType } from './credential-proof';
+import {
+  PROOF_MAX_BYTES,
+  normalizeProof,
+  proofContentType,
+} from './credential-proof';
 
 function demoPdf() {
   return new Promise<Buffer>((resolve, reject) => {
@@ -103,6 +107,34 @@ describe('admin credential proof', () => {
       await expect(change(admin)).rejects.toBeInstanceOf(ConflictException);
       expect(query).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it('accepts RGBA PNG with trailing bytes and converts static WebP to R4-safe PNG', async () => {
+    const rgbaPng = await sharp({
+      create: {
+        width: 24,
+        height: 24,
+        channels: 4,
+        background: { r: 20, g: 130, b: 120, alpha: 0.5 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const trailingPng = Buffer.concat([rgbaPng, Buffer.from([0, 0, 0, 0])]);
+    expect(await proofContentType(trailingPng)).toBe('image/png');
+
+    const webp = await sharp({
+      create: { width: 24, height: 24, channels: 3, background: '#127788' },
+    })
+      .webp()
+      .toBuffer();
+    const normalized = await normalizeProof(webp);
+    expect(normalized.contentType).toBe('image/png');
+    expect((await sharp(normalized.bytes).metadata()).format).toBe('png');
+
+    await expect(normalizeProof(webp.subarray(0, -12))).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
   it('returns 404 for an unknown doctor before altering a credential', async () => {

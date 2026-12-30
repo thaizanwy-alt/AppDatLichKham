@@ -177,6 +177,7 @@ class ApiClient {
             'Chưa đủ điều kiện hoặc đã quá giờ. Tải lại trạng thái để kiểm tra.',
         'INVALID_VISIT_STATE': 'Trạng thái lịch không cho phép thao tác này.',
         'REJECTION_REASON_REQUIRED': 'Vui lòng ghi lý do từ chối.',
+        'CANCEL_REASON_REQUIRED': 'Vui lòng ghi lý do hủy lịch.',
         'INCOMPLETE_ENCOUNTER':
             'Nhập đủ ghi nhận thăm khám, kết luận và hướng xử trí/lời dặn.',
         'ENCOUNTER_LOCKED':

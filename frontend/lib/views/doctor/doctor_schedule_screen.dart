@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../widgets/doctor_surface.dart';
 import 'package:flutter/material.dart';
 
@@ -6,7 +7,9 @@ import '../../models/booking_availability.dart';
 import '../../models/booking_time.dart';
 import '../../services/api_service.dart';
 import '../../widgets/api_error.dart';
+import '../../widgets/care_panel.dart';
 import '../../widgets/clinic_status.dart';
+import '../../widgets/status_notice.dart';
 import '../../widgets/visit_detail_screen.dart';
 
 enum _StatusFilter {
@@ -37,11 +40,13 @@ enum _StatusFilter {
 }
 
 class DoctorScheduleScreen extends StatefulWidget {
+  final bool active;
   final int pendingRequest;
   final Future<void> Function()? refreshPending;
   final DateTime Function() now;
   const DoctorScheduleScreen({
     super.key,
+    this.active = true,
     this.pendingRequest = 0,
     this.refreshPending,
     this.now = DateTime.now,
@@ -61,7 +66,14 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
   int _request = 0;
   List<({Appointment appointment, String patient})> _schedules = [];
   bool _loading = true;
+  bool _foreground = true;
+  bool _polling = false;
   String? _error;
+  Timer? _pollTimer;
+  Map<int, int?> _knownStatuses = {};
+  bool _hasLoadedOnce = false;
+  ({String title, String detail, NoticeTone tone, int appointmentId})?
+  _liveBanner;
 
   @override
   void initState() {
@@ -69,6 +81,7 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
     if (widget.pendingRequest > 0) _status = _StatusFilter.pending;
     WidgetsBinding.instance.addObserver(this);
     ApiService.appointmentChanges.addListener(_load);
+    _schedulePoll();
     _load();
   }
 
@@ -80,10 +93,15 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
       _todayOnly = false;
       _pickedDate = null;
     }
+    if (widget.active != oldWidget.active) {
+      _schedulePoll();
+      if (widget.active) unawaited(_load(silent: true));
+    }
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     _scroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     ApiService.appointmentChanges.removeListener(_load);
@@ -92,11 +110,28 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _load();
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground && widget.active) _load();
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground || !widget.active) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          widget.active &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_load(silent: true));
+      }
+    });
   }
 
   // Nạp lại lịch mà không làm mất lựa chọn ngày và trạng thái đang xem.
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
+    if (silent && (_loading || _polling)) return;
     final auth = ApiService.auth;
     final doctorId = auth.account?.doctorId;
     if (!mounted || !auth.hasSession || doctorId == null) return;
@@ -109,10 +144,14 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
         auth.navigationEpoch == epoch &&
         auth.account?.doctorId == doctorId;
 
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (silent) {
+      _polling = true;
+    } else {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final rows = await ApiService.getDoctorAppointments();
       if (!current()) return;
@@ -135,22 +174,87 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
                 ? a.appointment.id.compareTo(b.appointment.id)
                 : date;
           });
+      ({String title, String detail, NoticeTone tone, int appointmentId})?
+      detected;
+      if (_hasLoadedOnce && silent) {
+        for (final row in schedules) {
+          final a = row.appointment;
+          final prev = _knownStatuses[a.id];
+          final patientLabel = row.patient.isEmpty
+              ? 'Bệnh nhân'
+              : row.patient;
+          if (prev != null &&
+              const [0, 1, 4].contains(prev) &&
+              a.confirmCondition == -2 &&
+              a.cancelSource == 'SELF') {
+            detected = (
+              title: 'Bệnh nhân đã hủy lịch #${a.id}',
+              detail: '$patientLabel · ${a.scheduleLabel}',
+              tone: NoticeTone.danger,
+              appointmentId: a.id,
+            );
+            break;
+          }
+          if (prev == null && a.confirmCondition == 0) {
+            detected = (
+              title: 'Có lịch hẹn mới #${a.id} chờ duyệt',
+              detail: '$patientLabel · ${a.scheduleLabel}',
+              tone: NoticeTone.info,
+              appointmentId: a.id,
+            );
+            break;
+          }
+        }
+      }
+      _knownStatuses = {
+        for (final row in schedules)
+          row.appointment.id: row.appointment.confirmCondition,
+      };
+      _hasLoadedOnce = true;
       setState(() {
         _schedules = schedules;
         _loading = false;
+        if (silent) _error = null;
+        if (detected != null) _liveBanner = detected;
       });
+      if (detected != null) {
+        final alert = detected;
+        showStatusNotice(
+          context,
+          title: alert.title,
+          detail: alert.detail,
+          tone: alert.tone,
+          actionLabel: 'Xem',
+          onAction: () => _openVisit(alert.appointmentId),
+        );
+      }
     } catch (error) {
       if (!current()) return;
-      setState(() {
-        _error = apiErrorText(error);
-        _loading = false;
-      });
+      if (!silent) {
+        setState(() {
+          _error = apiErrorText(error);
+          _loading = false;
+        });
+      }
+    } finally {
+      if (silent) _polling = false;
     }
   }
 
   Future<void> _refresh() async {
     final refreshPending = widget.refreshPending;
     await Future.wait([_load(), if (refreshPending != null) refreshPending()]);
+  }
+
+  Future<void> _openVisit(int appointmentId) async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            VisitDetailScreen(appointmentId: appointmentId, isDoctor: true),
+      ),
+    );
+    if (mounted) await _refresh();
   }
 
   Future<void> _pickDay(DateTime today) async {
@@ -192,6 +296,7 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
         foregroundColor: doctorInk,
         centerTitle: false,
         actions: [
+          const StaffBell(),
           IconButton(
             tooltip: 'Làm mới lịch',
             onPressed: _refresh,
@@ -271,97 +376,121 @@ class _DoctorScheduleScreenState extends State<DoctorScheduleScreen>
             ),
           ),
           Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                ? ApiErrorPanel(message: _error!, retry: _refresh)
-                : visible.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Không có lịch hẹn phù hợp.',
-                      textAlign: TextAlign.center,
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _refresh,
-                    child: ListView.builder(
-                      key: const PageStorageKey('doctor-appointments'),
-                      controller: _scroll,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                      itemCount: visible.length,
-                      itemBuilder: (context, index) {
-                        final row = visible[index];
-                        final appointment = row.appointment;
-                        final followup =
-                            appointment.isFollowup ||
-                            appointment.confirmCondition == 4;
-                        final note = appointment.note?.trim();
-                        return Card(
-                          color: Colors.white,
-                          elevation: 0,
-                          child: ListTile(
-                            key: ValueKey(
-                              'doctor-appointment-${appointment.id}',
-                            ),
-                            title: Text(
-                              row.patient.isEmpty
-                                  ? 'Bệnh nhân chưa rõ'
-                                  : row.patient,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    color: _navy,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '#${appointment.id} · ${appointment.scheduleLabel}',
-                                ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 6,
-                                  children: [
-                                    ClinicStatus.appointment(
-                                      appointment.confirmCondition,
-                                      source: appointment.cancelSource,
-                                      care: appointment.care,
-                                    ),
-                                    if (followup)
-                                      const ClinicStatus(
-                                        'Tái khám',
-                                        tone: ClinicStatusTone.info,
-                                      ),
-                                  ],
-                                ),
-                                if (note != null && note.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 6),
-                                    child: Text(
-                                      note,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            trailing: const DoctorIcon('arrow'),
-                            onTap: () => Navigator.of(context).push<void>(
-                              MaterialPageRoute(
-                                builder: (_) => VisitDetailScreen(
-                                  appointmentId: appointment.id,
-                                  isDoctor: true,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+            child: Column(
+              children: [
+                if (_liveBanner case final banner?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: LiveStatusBanner(
+                      title: banner.title,
+                      detail: banner.detail,
+                      tone: banner.tone,
+                      onOpen: () => _openVisit(banner.appointmentId),
+                      onDismiss: () => setState(() => _liveBanner = null),
                     ),
                   ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _error != null
+                      ? ApiErrorPanel(message: _error!, retry: _refresh)
+                      : visible.isEmpty
+                      ? RefreshIndicator(
+                          onRefresh: _refresh,
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 120),
+                              Center(
+                                child: Text(
+                                  'Không có lịch hẹn phù hợp.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _refresh,
+                          child: ListView.builder(
+                            key: const PageStorageKey('doctor-appointments'),
+                            controller: _scroll,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                            itemCount: visible.length,
+                            itemBuilder: (context, index) {
+                              final row = visible[index];
+                              final appointment = row.appointment;
+                              final followup =
+                                  appointment.isFollowup ||
+                                  appointment.confirmCondition == 4;
+                              final note = appointment.note?.trim();
+                              return Card(
+                                color: Colors.white,
+                                elevation: 0,
+                                child: ListTile(
+                                  key: ValueKey(
+                                    'doctor-appointment-${appointment.id}',
+                                  ),
+                                  title: Text(
+                                    row.patient.isEmpty
+                                        ? 'Bệnh nhân chưa rõ'
+                                        : row.patient,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(
+                                          color: _navy,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '#${appointment.id} · ${appointment.scheduleLabel}',
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          ClinicStatus.appointment(
+                                            appointment.confirmCondition,
+                                            source: appointment.cancelSource,
+                                            care: appointment.care,
+                                          ),
+                                          if (followup)
+                                            const ClinicStatus(
+                                              'Tái khám',
+                                              tone: ClinicStatusTone.info,
+                                            ),
+                                        ],
+                                      ),
+                                      if (note != null && note.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: Text(
+                                            note,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  trailing: const DoctorIcon('arrow'),
+                                  onTap: () => _openVisit(appointment.id),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

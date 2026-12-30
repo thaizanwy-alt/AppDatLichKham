@@ -22,12 +22,14 @@ import 'doctor_detail_screen.dart';
 class PatientHomeScreen extends StatefulWidget {
   final bool active;
   final ValueNotifier<Appointment?>? upcoming;
+  final Future<void> Function()? onRefreshUpcoming;
   final ValueChanged<int>? onTabSelected;
   final ValueChanged<bool>? onBookingChat;
   const PatientHomeScreen({
     super.key,
     this.active = true,
     this.upcoming,
+    this.onRefreshUpcoming,
     this.onTabSelected,
     this.onBookingChat,
   });
@@ -78,6 +80,8 @@ class _PatientHomeScreenState extends State<PatientHomeScreen>
       _doctorsError = null;
     });
     await Future.wait([
+      if (widget.onRefreshUpcoming case final refreshUpcoming?)
+        refreshUpcoming(),
       () async {
         try {
           final p = await ApiService.getPatientProfile();

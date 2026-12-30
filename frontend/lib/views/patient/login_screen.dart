@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -36,16 +37,35 @@ extension _PortalRole on AccountRole {
 
 class LoginPortal extends StatelessWidget {
   final bool adminWeb;
-  const LoginPortal({super.key, required this.adminWeb});
+  final bool allowAdminLogin;
+  const LoginPortal({
+    super.key,
+    required this.adminWeb,
+    this.allowAdminLogin = false,
+  });
 
   @override
   Widget build(BuildContext context) => adminWeb
       ? const LoginScreen(role: AccountRole.admin)
-      : const RoleSelectionScreen();
+      : RoleSelectionScreen(allowAdminLogin: allowAdminLogin);
 }
 
-class RoleSelectionScreen extends StatelessWidget {
-  const RoleSelectionScreen({super.key});
+class RoleSelectionScreen extends StatefulWidget {
+  final bool allowAdminLogin;
+  const RoleSelectionScreen({super.key, this.allowAdminLogin = false});
+
+  @override
+  State<RoleSelectionScreen> createState() => _RoleSelectionScreenState();
+}
+
+class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
+  Future<void> _configureServer() async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _ServerConfigDialog(),
+    );
+    if (changed == true && mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) => _MobilePage(
@@ -62,7 +82,14 @@ class RoleSelectionScreen extends StatelessWidget {
           'Xem lịch khám và xử lý lượt khám.',
           _paleBlue,
         ),
-        (AccountRole.admin, 'Q', 'Mở cổng Admin Web.', Colors.white),
+        (
+          AccountRole.admin,
+          'Q',
+          widget.allowAdminLogin
+              ? 'Quản lý bác sĩ, lịch khám và điều phối.'
+              : 'Mở cổng Admin Web.',
+          Colors.white,
+        ),
       ])
         Material(
           color: background,
@@ -71,9 +98,13 @@ class RoleSelectionScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => role == AccountRole.admin
+                builder: (_) =>
+                    role == AccountRole.admin && !widget.allowAdminLogin
                     ? const AdminWebGuide()
-                    : LoginScreen(role: role),
+                    : LoginScreen(
+                        role: role,
+                        allowAdminLogin: widget.allowAdminLogin,
+                      ),
               ),
             ),
             child: Padding(
@@ -109,13 +140,149 @@ class RoleSelectionScreen extends StatelessWidget {
             ),
           ),
         ),
+      if (!kIsWeb)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('server-config-button'),
+            onPressed: _configureServer,
+            icon: const Icon(Icons.dns_outlined, size: 18),
+            label: Text(
+              ApiConfig.hasCustomBaseUrl
+                  ? 'Máy chủ: ${ApiConfig.baseUrl}'
+                  : 'Cấu hình máy chủ (LAN / Tunnel)',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+class _ServerConfigDialog extends StatefulWidget {
+  const _ServerConfigDialog();
+
+  @override
+  State<_ServerConfigDialog> createState() => _ServerConfigDialogState();
+}
+
+class _ServerConfigDialogState extends State<_ServerConfigDialog> {
+  late final TextEditingController _url = TextEditingController(
+    text: ApiConfig.baseUrl,
+  );
+  bool _testing = false;
+  String? _status;
+  bool _ok = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _test() async {
+    setState(() {
+      _testing = true;
+      _status = null;
+      _ok = false;
+    });
+    try {
+      final result = await ApiConfig.probeServer(_url.text);
+      if (!mounted) return;
+      if (result.resolvedUrl != null && result.resolvedUrl != _url.text.trim()) {
+        _url.text = result.resolvedUrl!;
+      }
+      setState(() {
+        _ok = result.ok;
+        _status = result.message;
+      });
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final normalized = ApiConfig.normalizeServerUrl(_url.text);
+    if (normalized == null) {
+      setState(() {
+        _ok = false;
+        _status = 'Địa chỉ máy chủ không hợp lệ.';
+      });
+      return;
+    }
+    await ApiConfig.setOverride(normalized);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _reset() async {
+    await ApiConfig.setOverride(null);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Cấu hình địa chỉ máy chủ'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        const Text(
+          'Nhập địa chỉ IP LAN (ví dụ http://192.168.1.10:3396) hoặc đường dẫn Cloudflare Tunnel kèm /api (ví dụ https://xxx.trycloudflare.com/api).',
+        ),
+        TextField(
+          key: const ValueKey('server-url-input'),
+          controller: _url,
+          enabled: !_testing,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: const InputDecoration(
+            labelText: 'Địa chỉ API',
+            hintText: 'http://192.168.1.10:3396',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        if (_status != null)
+          Text(
+            _status!,
+            style: TextStyle(
+              color: _ok ? _teal : Theme.of(context).colorScheme.error,
+              fontSize: 13,
+            ),
+          ),
+      ],
+    ),
+    actions: [
+      if (ApiConfig.hasCustomBaseUrl)
+        TextButton(
+          onPressed: _testing ? null : _reset,
+          child: const Text('Mặc định'),
+        ),
+      TextButton(
+        onPressed: _testing ? null : _test,
+        child: Text(_testing ? 'Đang thử…' : 'Kiểm tra kết nối'),
+      ),
+      TextButton(
+        onPressed: _testing ? null : () => Navigator.pop(context, false),
+        child: const Text('Đóng'),
+      ),
+      FilledButton(
+        onPressed: _testing ? null : _save,
+        child: const Text('Lưu'),
+      ),
     ],
   );
 }
 
 class LoginScreen extends StatefulWidget {
   final AccountRole role;
-  const LoginScreen({super.key, required this.role});
+  final bool allowAdminLogin;
+  const LoginScreen({
+    super.key,
+    required this.role,
+    this.allowAdminLogin = false,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -127,7 +294,11 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final role = widget.role;
-    final form = _CredentialsForm(key: _formKey, role: role);
+    final form = _CredentialsForm(
+      key: _formKey,
+      role: role,
+      allowAdminLogin: widget.allowAdminLogin,
+    );
     if (role == AccountRole.admin) return _AdminPage(form: form);
     return _MobilePage(gap: 38, children: [form]);
   }
@@ -219,7 +390,12 @@ class _AdminWebGuideState extends State<AdminWebGuide> {
 
 class _CredentialsForm extends StatefulWidget {
   final AccountRole role;
-  const _CredentialsForm({super.key, required this.role});
+  final bool allowAdminLogin;
+  const _CredentialsForm({
+    super.key,
+    required this.role,
+    this.allowAdminLogin = false,
+  });
 
   @override
   State<_CredentialsForm> createState() => _CredentialsFormState();
@@ -255,7 +431,9 @@ class _CredentialsFormState extends State<_CredentialsForm> {
     } on LoginRoleMismatch catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = widget.role == AccountRole.admin
+        _error = widget.allowAdminLogin
+            ? 'Tài khoản thuộc vai trò ${error.actualRole.label}. Hãy chọn đúng vai trò để đăng nhập.'
+            : widget.role == AccountRole.admin
             ? 'Tài khoản thuộc vai trò ${error.actualRole.label}. Hãy mở ứng dụng trên điện thoại và chọn vai trò này.'
             : error.actualRole == AccountRole.admin
             ? 'Tài khoản quản trị dùng cổng Admin Web. Chọn Quản trị viên để xem cách mở.'
@@ -324,7 +502,7 @@ class _CredentialsFormState extends State<_CredentialsForm> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: admin ? 18 : 15,
             children: [
-              if (!admin && Navigator.canPop(context))
+              if (Navigator.canPop(context))
                 _BackToRoles(
                   onPressed: _busy ? null : () => Navigator.of(context).pop(),
                 ),

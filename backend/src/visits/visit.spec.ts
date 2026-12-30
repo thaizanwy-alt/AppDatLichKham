@@ -139,3 +139,101 @@ describe('Patient finalized-result privacy projection', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 });
+describe('Doctor direct cancellation of confirmed visits', () => {
+  const doctor = {
+    id: '00000000-0000-4000-8000-000000000051',
+    role: 'DOCTOR' as const,
+    doctorId: 51,
+    patientId: null,
+  };
+  it('requires a non-blank reason before opening a transaction', async () => {
+    const db = { transaction: jest.fn() };
+    const s = new VisitService(
+      Object.assign(offline(), db),
+      new BookingService(offline()),
+    );
+    await expect(
+      s.action(901, doctor, 'CLINIC_CANCEL', {
+        expectedRevision: 1,
+        reason: '   ',
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'CANCEL_REASON_REQUIRED' },
+    });
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+  it('sets status -2, cancelledAt, actor event, and notifies patient on valid confirmed visit', async () => {
+    let revision = 2;
+    let confirmCondition = 1;
+    let cancelledAt: Date | null = null;
+    const queries: { sql: string; args?: unknown[] }[] = [];
+    const manager = {
+      query: jest.fn((sql: string, args?: unknown[]) => {
+        queries.push({ sql, args });
+        if (sql.startsWith('SELECT action,"doctorId","payloadHash"'))
+          return Promise.resolve([]);
+        if (sql.startsWith('SELECT "finalizedAt" FROM encounter'))
+          return Promise.resolve([]);
+        if (sql.startsWith('UPDATE appointment SET "confirmCondition"=$2')) {
+          confirmCondition = args![1] as number;
+          revision++;
+          cancelledAt = args![4] as Date;
+          return Promise.resolve([]);
+        }
+        if (sql.startsWith('INSERT INTO appointment_event'))
+          return Promise.resolve([{ id: 77 }]);
+        if (sql.includes('FROM patient'))
+          return Promise.resolve([{ id: 741, name: 'Synthetic patient' }]);
+        return Promise.resolve([]);
+      }),
+    };
+    const db = {
+      transaction: jest.fn((fn: (m: typeof manager) => Promise<unknown>) =>
+        fn(manager),
+      ),
+    };
+    const booking = Object.assign(new BookingService(offline()), {
+      record: jest.fn(() =>
+        Promise.resolve({
+          id: 901,
+          patientId: 741,
+          doctorId: 51,
+          confirmCondition,
+          revision,
+          apTime: new Date('2026-12-31T08:00:00+07:00'),
+          checkedInAt: null,
+          startedAt: null,
+          cancelledAt,
+          care: null,
+          coordination: null,
+          cancelSource: confirmCondition === -2 ? 'DOCTOR' : null,
+        }),
+      ),
+    });
+    const s = new VisitService(Object.assign(offline(), db), booking);
+    const result = await s.action(901, doctor, 'CLINIC_CANCEL', {
+      expectedRevision: 2,
+      reason: '  Bác sĩ có lịch hội chẩn đột xuất  ',
+    });
+    expect(result.appointment.confirmCondition).toBe(-2);
+    expect(result.appointment.cancelledAt).toBeInstanceOf(Date);
+    const updateCall = queries.find((q) =>
+      q.sql.startsWith('UPDATE appointment SET'),
+    );
+    expect(updateCall?.sql).toContain(
+      '"cancelledAt"=CASE WHEN $4=\'CLINIC_CANCEL\'',
+    );
+    expect(updateCall?.args?.[1]).toBe(-2);
+    const eventCall = queries.find((q) =>
+      q.sql.startsWith('INSERT INTO appointment_event'),
+    );
+    expect(eventCall?.args?.[2]).toBe(doctor.id);
+    expect(eventCall?.args?.[4]).toBe('CLINIC_CANCEL');
+    expect(eventCall?.args?.[6]).toBe('Bác sĩ có lịch hội chẩn đột xuất');
+    const notifyCall = queries.find((q) =>
+      q.sql.startsWith('INSERT INTO patient_notification'),
+    );
+    expect(notifyCall?.args).toEqual([741, 901, 77, 'CLINIC_CANCEL']);
+  });
+});

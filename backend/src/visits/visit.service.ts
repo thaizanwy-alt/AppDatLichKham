@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto';
 import { Principal } from '../auth/access';
 import { BookingService } from '../booking/booking.service';
 import {
+  CancelVisitDto,
   CorrectionDto,
   EncounterDto,
   RejectVisitDto,
@@ -111,6 +112,7 @@ type Notice = {
   recommendationId: number | null;
   recommendationRevision: number | null;
   reason: string | null;
+  cancelSource: string | null;
 };
 const pdfProfileSql = `SELECT cccd,phone,email,address,bhyt,"hasBhyt"
  FROM patient WHERE id=$1`;
@@ -447,13 +449,17 @@ export class VisitService {
     id: number,
     user: Principal,
     action: Action,
-    dto: VisitActionDto | RejectVisitDto | EncounterDto,
+    dto: VisitActionDto | RejectVisitDto | CancelVisitDto | EncounterDto,
   ) {
     if (user.role !== 'DOCTOR') throw new ForbiddenException();
     const reason =
-      action === 'REJECTED' ? (dto as RejectVisitDto).reason.trim() : null;
+      action === 'REJECTED' || action === 'CLINIC_CANCEL'
+        ? (dto as RejectVisitDto | CancelVisitDto).reason.trim()
+        : null;
     if (action === 'REJECTED' && (!reason || reason.length > 2000))
       throw new VisitError('REJECTION_REASON_REQUIRED', 400);
+    if (action === 'CLINIC_CANCEL' && (!reason || reason.length > 2000))
+      throw new VisitError('CANCEL_REASON_REQUIRED', 400);
     const content =
       action === 'DRAFT' || action === 'RESULT_AVAILABLE'
         ? encounterContent(dto as EncounterDto, action === 'RESULT_AVAILABLE')
@@ -570,12 +576,21 @@ export class VisitService {
       }
       await m.query(
         `UPDATE appointment SET "confirmCondition"=$2,revision=revision+1,
-    "checkedInAt"=CASE WHEN $4='CHECKED_IN' THEN $5 ELSE "checkedInAt" END,"startedAt"=CASE WHEN $4='STARTED' THEN $5 ELSE "startedAt" END,"missedAt"=CASE WHEN $4='MISSED' THEN $5 ELSE "missedAt" END,"confirmDate"=CASE WHEN $3 THEN (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh') ELSE "confirmDate" END WHERE id=$1`,
+    "checkedInAt"=CASE WHEN $4='CHECKED_IN' THEN $5 ELSE "checkedInAt" END,"startedAt"=CASE WHEN $4='STARTED' THEN $5 ELSE "startedAt" END,"missedAt"=CASE WHEN $4='MISSED' THEN $5 ELSE "missedAt" END,"cancelledAt"=CASE WHEN $4='CLINIC_CANCEL' THEN $5 ELSE "cancelledAt" END,"confirmDate"=CASE WHEN $3 THEN (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh') ELSE "confirmDate" END WHERE id=$1`,
         [id, state, action === 'CONFIRMED', action, now],
       );
       const [event] = await m.query<{ id: number }[]>(
-        `INSERT INTO appointment_event ("appointmentId","doctorId","fromRevision",action,"payloadHash",reason,"createdAt") VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-        [id, user.doctorId, dto.expectedRevision, action, hash, reason, now],
+        `INSERT INTO appointment_event ("appointmentId","doctorId",actor,"fromRevision",action,"payloadHash",reason,"createdAt") VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [
+          id,
+          user.doctorId,
+          action === 'CLINIC_CANCEL' ? user.id : null,
+          dto.expectedRevision,
+          action,
+          hash,
+          reason,
+          now,
+        ],
       );
       if (action === 'RESULT_AVAILABLE') {
         let photo: Buffer | null = null;
@@ -635,7 +650,8 @@ export class VisitService {
     return this.db.query<Notice[]>(
       `SELECT n.id,e."resultVersion",n."appointmentId",n.type,n."createdAt",n."readAt",n."recommendationId",n."recommendationRevision",
    CASE WHEN n.type='REASSIGNED' AND e."afterSlot" ? 'doctorId' THEN (e."afterSlot"->>'doctorId')::int ELSE COALESCE(e."doctorId",r."doctorId",a."doctorId") END AS "doctorId",COALESCE(d.name,a."doctorName") AS "doctorName",
-   CASE WHEN n.type='REJECTED' THEN e.reason ELSE NULL END AS reason
+   CASE WHEN n.type IN ('REJECTED','CLINIC_CANCEL') THEN e.reason ELSE NULL END AS reason,
+   CASE WHEN n.type='CLINIC_CANCEL' AND e.actor IS NOT NULL THEN 'DOCTOR' ELSE NULL END AS "cancelSource"
    FROM patient_notification n JOIN appointment a ON a.id=n."appointmentId" AND a."patientId"=n."patientId"
    LEFT JOIN appointment_event e ON e.id=n."eventId" AND e."appointmentId"=n."appointmentId"
    LEFT JOIN followup_recommendation r ON r.id=n."recommendationId" AND r."patientId"=n."patientId" AND r."sourceAppointmentId"=n."appointmentId"

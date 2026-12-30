@@ -16,6 +16,7 @@ final pixel = base64Decode(
 
 class Picker extends ImagePicker {
   int calls = 0;
+  ImageSource? lastSource;
   bool deny = false, cancel = false;
   @override
   Future<LostDataResponse> retrieveLostData() async => LostDataResponse.empty();
@@ -29,6 +30,7 @@ class Picker extends ImagePicker {
     bool requestFullMetadata = true,
   }) async {
     calls++;
+    lastSource = source;
     expect(preferredCameraDevice, CameraDevice.rear);
     expect(requestFullMetadata, isFalse);
     if (deny) throw PlatformException(code: 'camera_access_denied');
@@ -127,7 +129,10 @@ void main() {
   late Picker picker;
   int calls = 0;
   Completer<http.Response>? pending;
-  Future<void> start(WidgetTester t) async {
+  Future<void> start(
+    WidgetTester t, {
+    bool directGalleryOnWeb = false,
+  }) async {
     picker = Picker();
     calls = 0;
     final auth = mockAuth(
@@ -170,7 +175,11 @@ void main() {
           ).copyWith(textScaler: const TextScaler.linear(1.35)),
           child: child!,
         ),
-        home: SkinChat(onBack: () {}, picker: picker),
+        home: SkinChat(
+          onBack: () {},
+          picker: picker,
+          directGalleryOnWeb: directGalleryOnWeb,
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -384,4 +393,18 @@ void main() {
     expect(find.text('Xem ngay từ ảnh'), findsNothing);
     await end(t);
   });
+  testWidgets(
+    'directGalleryOnWeb opens gallery picker directly without bottom sheet',
+    (t) async {
+      await start(t, directGalleryOnWeb: true);
+      picker.cancel = true;
+      await t.tap(find.byTooltip('Thêm ảnh'));
+      await t.pumpAndSettle();
+      expect(picker.calls, 1);
+      expect(picker.lastSource, ImageSource.gallery);
+      expect(find.text('Chụp ảnh'), findsNothing);
+      expect(t.takeException(), isNull);
+      await end(t);
+    },
+  );
 }

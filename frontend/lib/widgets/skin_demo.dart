@@ -196,55 +196,57 @@ class _SkinDemoPanelState extends State<SkinDemoPanel> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selection;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Material(
         color: const Color(0xffeff8f6),
         borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (selected.result case final result?)
-            SkinReview(
-              result,
-              editable: true,
-              shared: selected.share,
-              onShare: !widget.enabled
-                  ? null
-                  : (v) {
-                      setState(() => selected.share = v);
-                      widget.onChanged();
-                    },
-            )
-          else ...[
-            const Text(
-              'AI ảnh da liễu · Thử nghiệm',
-              style: TextStyle(
-                color: _ink,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Bấm để đồng ý xử lý ảnh minh họa trên máy demo. Không dùng để chẩn đoán.',
-            ),
-            const SizedBox(height: 10),
-            if (_loading)
-              const LinearProgressIndicator()
-            else
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: _teal),
-                onPressed: widget.enabled ? _compare : null,
-                icon: const Icon(Icons.manage_search_rounded),
-                label: Text(_error == null ? 'So sánh ảnh bằng AI' : 'Thử lại'),
-              ),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: Color(0xff913607))),
-          ],
-        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (selected.result case final result?)
+                SkinReview(
+                  result,
+                  editable: true,
+                  shared: selected.share,
+                  onShare: !widget.enabled
+                      ? null
+                      : (v) {
+                          setState(() => selected.share = v);
+                          widget.onChanged();
+                        },
+                )
+              else ...[
+                const Text(
+                  'AI ảnh da liễu · Thử nghiệm',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Bấm để đồng ý xử lý ảnh minh họa trên máy demo. Không dùng để chẩn đoán.',
+                ),
+                const SizedBox(height: 10),
+                if (_loading)
+                  const LinearProgressIndicator()
+                else
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: _teal),
+                    onPressed: widget.enabled ? _compare : null,
+                    icon: const Icon(Icons.manage_search_rounded),
+                    label: Text(_error == null ? 'So sánh ảnh bằng AI' : 'Thử lại'),
+                  ),
+                if (_error != null)
+                  Text(_error!, style: const TextStyle(color: Color(0xff913607))),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

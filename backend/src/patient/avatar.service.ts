@@ -33,7 +33,7 @@ export async function normalizeAvatar(bytes?: Buffer): Promise<Buffer> {
   try {
     const image = sharp(bytes, {
       limitInputPixels: 16000000,
-      failOn: 'warning',
+      failOn: 'error',
     });
     const meta = await image.metadata();
     if (
@@ -47,6 +47,7 @@ export async function normalizeAvatar(bytes?: Buffer): Promise<Buffer> {
     return await image
       .rotate()
       .resize(512, 512, { fit: 'cover', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
       .jpeg({ quality: 85 })
       .toBuffer();
   } catch {

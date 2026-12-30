@@ -24,31 +24,89 @@ function hasPdfStructure(bytes: Buffer) {
   );
 }
 
-export async function proofContentType(bytes?: Buffer) {
+export type StoredProofType = 'application/pdf' | 'image/jpeg' | 'image/png';
+
+export async function normalizeProof(
+  bytes?: Buffer,
+): Promise<{ bytes: Buffer; contentType: StoredProofType }> {
   if (!bytes?.length || bytes.length > PROOF_MAX_BYTES)
     throw new BadRequestException('Minh chứng trống hoặc vượt quá 5 MB.');
-  if (hasPdfStructure(bytes)) return 'application/pdf';
+  if (hasPdfStructure(bytes)) return { bytes, contentType: 'application/pdf' };
 
   const format = bytes.subarray(0, jpeg.length).equals(jpeg)
     ? 'jpeg'
-    : bytes.subarray(0, png.length).equals(png) &&
-        bytes.subarray(-pngEnd.length).equals(pngEnd)
+    : bytes.subarray(0, png.length).equals(png) && bytes.includes(pngEnd)
       ? 'png'
-      : null;
+      : bytes.length >= 12 &&
+          bytes.toString('ascii', 0, 4) === 'RIFF' &&
+          bytes.toString('ascii', 8, 12) === 'WEBP'
+        ? 'webp'
+        : null;
   if (format) {
     try {
       const image = sharp(bytes, {
         limitInputPixels: 16000000,
-        failOn: 'warning',
+        failOn: 'error',
       });
       const meta = await image.metadata();
-      if (meta.format === format && (meta.pages ?? 1) === 1) {
+      if (
+        meta.format === format &&
+        meta.width &&
+        meta.height &&
+        (meta.pages ?? 1) === 1
+      ) {
         await image.stats();
-        return 'image/' + format;
+        if (format === 'webp') {
+          // R4 DB constraint doctor_credential_proofType_check allows PDF/JPEG/PNG.
+          const pngBytes = await sharp(bytes, {
+            limitInputPixels: 16000000,
+            failOn: 'error',
+          })
+            .rotate()
+            .png()
+            .toBuffer();
+          if (pngBytes.length <= PROOF_MAX_BYTES) {
+            return { bytes: pngBytes, contentType: 'image/png' };
+          }
+          for (const quality of [90, 80, 70]) {
+            const jpgBytes = await sharp(bytes, {
+              limitInputPixels: 16000000,
+              failOn: 'error',
+            })
+              .rotate()
+              .flatten({ background: '#ffffff' })
+              .jpeg({ quality })
+              .toBuffer();
+            if (jpgBytes.length <= PROOF_MAX_BYTES) {
+              return { bytes: jpgBytes, contentType: 'image/jpeg' };
+            }
+          }
+          const resizedJpg = await sharp(bytes, {
+            limitInputPixels: 16000000,
+            failOn: 'error',
+          })
+            .rotate()
+            .resize(2400, 2400, { fit: 'inside', withoutEnlargement: true })
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: 82 })
+            .toBuffer();
+          if (resizedJpg.length <= PROOF_MAX_BYTES) {
+            return { bytes: resizedJpg, contentType: 'image/jpeg' };
+          }
+          throw new Error('Converted WebP exceeds limit');
+        }
+        return {
+          bytes,
+          contentType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
+        };
       }
     } catch {
       // Return a stable error instead of leaking decoder diagnostics.
     }
   }
-  throw new BadRequestException('Chọn tệp JPEG, PNG hoặc PDF hợp lệ.');
+  throw new BadRequestException('Chọn tệp JPEG, PNG, WebP hoặc PDF hợp lệ.');
+}
+
+export async function proofContentType(bytes?: Buffer) {
+  return (await normalizeProof(bytes)).contentType;
 }

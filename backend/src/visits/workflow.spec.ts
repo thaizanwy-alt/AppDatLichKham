@@ -56,6 +56,30 @@ describe('workflow 4A', () => {
     expect(transition(started, 'DRAFT', at)).toBe(1);
     expect(transition(started, 'RESULT_AVAILABLE', clock(1000))).toBe(2);
     expect(transition(confirmed, 'MISSED', clock(15))).toBe(3);
+    expect(transition(confirmed, 'CLINIC_CANCEL', clock(-120))).toBe(-2);
+    expect(
+      transition({ ...confirmed, confirmCondition: 4 }, 'CLINIC_CANCEL', at),
+    ).toBe(-2);
+  });
+  it('canDoctorCancel only allows confirmed visits before check-in without encounter or transfer', () => {
+    expect(permissions(confirmed, clock(-120)).canDoctorCancel).toBe(true);
+    expect(
+      permissions({ ...confirmed, confirmCondition: 4 }, at).canDoctorCancel,
+    ).toBe(true);
+    for (const blocked of [
+      { ...confirmed, confirmCondition: 0 },
+      arrived,
+      started,
+      { ...confirmed, confirmCondition: 2 },
+      { ...confirmed, confirmCondition: 3 },
+      { ...confirmed, confirmCondition: -1 },
+      { ...confirmed, confirmCondition: -2 },
+      { ...confirmed, hasEncounter: true },
+      { ...confirmed, care: 'PAUSED' },
+      { ...confirmed, coordination: 9 },
+    ]) {
+      expect(permissions(blocked, at).canDoctorCancel).toBe(false);
+    }
   });
   const invalid: [Timing, Action, number][] = [
     [confirmed, 'STARTED', 0],
@@ -71,6 +95,14 @@ describe('workflow 4A', () => {
     [arrived, 'MISSED', 20],
     [started, 'MISSED', 20],
     [confirmed, 'MISSED', 14],
+    [{ ...confirmed, confirmCondition: 0 }, 'CLINIC_CANCEL', 0],
+    [arrived, 'CLINIC_CANCEL', 0],
+    [started, 'CLINIC_CANCEL', 0],
+    [{ ...confirmed, hasEncounter: true }, 'CLINIC_CANCEL', 0],
+    [{ ...confirmed, care: 'REQUEST' }, 'CLINIC_CANCEL', 0],
+    [{ ...confirmed, coordination: 12 }, 'CLINIC_CANCEL', 0],
+    [{ ...confirmed, confirmCondition: 2 }, 'CLINIC_CANCEL', 0],
+    [{ ...confirmed, confirmCondition: -2 }, 'CLINIC_CANCEL', 0],
     [{ ...confirmed, confirmCondition: 3 }, 'CHECKED_IN', 15],
     [{ ...started, confirmCondition: 2 }, 'DRAFT', 0],
     [{ ...started, confirmCondition: 3 }, 'RESULT_AVAILABLE', 30],

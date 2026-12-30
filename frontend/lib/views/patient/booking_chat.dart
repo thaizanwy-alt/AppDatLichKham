@@ -1,11 +1,13 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../services/ai_api.dart';
 import 'skin_chat.dart';
 import '../../services/api_service.dart';
+import '../../services/skin_photo.dart';
 import '../../widgets/booking_form.dart';
 import '../../widgets/skin_demo.dart';
 import '../../widgets/symptom_summary.dart';
@@ -392,11 +394,18 @@ class _BookingChatState extends State<BookingChat> {
       if (file == null || !_allowed) return;
       final size = await file.length();
       if (!_allowed) return;
-      if (size < 1 || size > 5 * 1024 * 1024) {
-        setState(() => _error = 'Chọn ảnh có dung lượng tối đa 5 MB.');
+      final ceiling = kIsWeb ? webPreNormalizeLimit : photoLimit;
+      if (size < 1 || size > ceiling) {
+        setState(
+          () => _error = kIsWeb
+              ? 'Chọn ảnh gốc có dung lượng tối đa 15 MB.'
+              : 'Chọn ảnh có dung lượng tối đa 5 MB.',
+        );
         return;
       }
-      final bytes = await file.readAsBytes();
+      final raw = await file.readAsBytes();
+      if (!_allowed) return;
+      final bytes = kIsWeb ? await privatePixels(raw) : raw;
       if (!_allowed) return;
       final format = _format(bytes);
       if (format == null) {
@@ -411,6 +420,8 @@ class _BookingChatState extends State<BookingChat> {
         if (_page != _Page.photo) _photoReturn = _page;
         _page = _Page.photo;
       });
+    } on FormatException catch (e) {
+      if (_allowed) setState(() => _error = e.message);
     } catch (_) {
       if (_allowed)
         setState(() => _error = 'Không mở được ảnh. Hãy thử chọn lại.');

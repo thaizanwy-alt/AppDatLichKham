@@ -81,7 +81,7 @@ export class BookingService {
     if (!patient) throw new NotFoundException('Resource not found');
     assertBookingProfile(patient);
   }
-  private readonly projection = `SELECT a.*,(SELECT origin FROM cancel_source WHERE id=a.id) AS "cancelSource",(SELECT id FROM appointment_reassignment WHERE booking=a.id AND state='OPEN') AS coordination, ${phaseSql} AS "workflowStatus",
+  private readonly projection = `SELECT a.*,COALESCE((SELECT origin FROM cancel_source WHERE id=a.id),(SELECT 'DOCTOR' FROM appointment_event e WHERE a."confirmCondition"=-2 AND e."appointmentId"=a.id AND e."fromRevision"=a.revision-1 AND e.action='CLINIC_CANCEL' AND e.actor IS NOT NULL LIMIT 1)) AS "cancelSource",(SELECT id FROM appointment_reassignment WHERE booking=a.id AND state='OPEN') AS coordination, ${phaseSql} AS "workflowStatus",
     EXISTS(SELECT 1 FROM encounter WHERE "appointmentId"=a.id) AS "hasEncounter",
     (SELECT max(least(sa."endTime",s."endTime")) AT TIME ZONE 'Asia/Ho_Chi_Minh' FROM "shiftAssignment" sa JOIN shift s ON s.id=sa."shiftId"
       WHERE sa."doctorId"=a."doctorId" AND sa.status='ACTIVE' AND sa."clinicManaged" AND NOT EXISTS(SELECT 1 FROM blocked_assignment b WHERE b.assignment=sa.id)

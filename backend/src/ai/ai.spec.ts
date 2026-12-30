@@ -247,7 +247,7 @@ describe('AI infrastructure, no real inference', () => {
       '%PDF',
     );
   });
-  test('image decode, no square crop, metadata stripped', async () => {
+  test('image decode, no square crop, metadata stripped, alpha PNG flattened', async () => {
     const png = await sharp({
         create: { width: 120, height: 80, channels: 3, background: 'red' },
       })
@@ -256,6 +256,33 @@ describe('AI infrastructure, no real inference', () => {
       r = await normalizeAiImage(png);
     expect(r.info).toMatchObject({ format: 'jpeg', width: 120, height: 80 });
     expect((await sharp(r.data).metadata()).exif).toBeUndefined();
+
+    const transparentPng = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const flattened = await normalizeAiImage(transparentPng);
+    expect(flattened.info.format).toBe('jpeg');
+    const stats = await sharp(flattened.data).stats();
+    expect(stats.channels[0].mean).toBeGreaterThan(240);
+
+    const webp = await sharp({
+      create: { width: 40, height: 30, channels: 3, background: '#118877' },
+    })
+      .webp()
+      .toBuffer();
+    const fromWebp = await normalizeAiImage(webp);
+    expect(fromWebp.info).toMatchObject({
+      format: 'jpeg',
+      width: 40,
+      height: 30,
+    });
   });
   test('invalid/oversize/truncated images rejected', async () => {
     await expect(normalizeAiImage()).rejects.toBeDefined();

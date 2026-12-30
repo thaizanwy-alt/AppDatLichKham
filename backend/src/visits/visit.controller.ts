@@ -17,6 +17,7 @@ import type { Principal } from '../auth/access';
 import {
   VisitActionDto,
   RejectVisitDto,
+  CancelVisitDto,
   CorrectionDto,
   EncounterDto,
   NotificationQueryDto,
@@ -85,6 +86,13 @@ export class VisitController {
     @CurrentUser() user: Principal,
   ) {
     return this.visits.action(id, user, 'REJECTED', dto);
+  }
+  @Access('authenticated') @Post(':id/cancel') cancel(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CancelVisitDto,
+    @CurrentUser() user: Principal,
+  ) {
+    return this.visits.action(id, user, 'CLINIC_CANCEL', dto);
   }
   @Access('authenticated') @Post(':id/draft') draft(
     @Param('id', ParseIntPipe) id: number,

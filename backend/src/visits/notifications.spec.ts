@@ -24,6 +24,8 @@ describe('Patient in-app notifications', () => {
     expect(sql).toContain('n.id<$2');
     expect(sql).toContain('LEFT JOIN appointment_event');
     expect(sql).toContain('COALESCE(e."doctorId",r."doctorId",a."doctorId")');
+    expect(sql).toContain("n.type IN ('REJECTED','CLINIC_CANCEL')");
+    expect(sql).toContain("e.actor IS NOT NULL THEN 'DOCTOR'");
     expect(sql).not.toMatch(
       /password|advice|observations|instructions|snapshot/i,
     );

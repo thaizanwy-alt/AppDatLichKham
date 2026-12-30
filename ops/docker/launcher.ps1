@@ -37,7 +37,7 @@ function Test-Ports {
  $own=@()
  if($project){$own=@(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Ports}}')}
  foreach($port in 3396,8136){
-  if(($own -join ' ') -like "*127.0.0.1:$port->*"){continue}
+  if(($own -join ' ') -match "(?:127\.0\.0\.1|0\.0\.0\.0):$port->"){continue}
   $probe=New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback,$port)
   try{$probe.Start()}catch{throw "Port $port busy. Keep the other project running."}finally{$probe.Stop()}
  }
@@ -56,7 +56,7 @@ function Get-Device {
  if(!$adbc){foreach($candidate in @("$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe","C:\LDPlayer\LDPlayer9\adb.exe","D:\LDPlayer\LDPlayer9\adb.exe")){if(Test-Path -LiteralPath $candidate){$script:adbc=$candidate;break}}}
  if(!$adbc){Write-Warning 'ADB missing. Add platform-tools to PATH for LDPlayer.';return}
  $devices=@(& $adbc devices|Where-Object {$_ -match '^\S+\s+(device|offline|unauthorized)\s*$'})
- if($devices.Count -ne 1 -or $devices[0] -notmatch '^((?:emulator-\d+|127\.0\.0\.1:\d+))\s+device\s*$'){Write-Warning 'Need one local emulator online only. No device changes.';return}
+ if($devices.Count -ne 1 -or $devices[0] -notmatch '^([A-Za-z0-9._:-]+)\s+device\s*$'){Write-Warning 'Need one online Android device or emulator only. No device changes.';return}
  $script:serial=$Matches[1]
 }
 # Chỉ tạo reverse cho cổng còn trống, không thay rule do công cụ khác quản lý.
@@ -67,7 +67,7 @@ function Connect-Device([bool]$configure) {
    $entry=@(& $adbc -s $serial reverse --list|Where-Object {$_ -match "\s+tcp:$p\s+"})
    if($entry.Count -gt 0 -and $entry[0] -notmatch "\s+tcp:$p\s+tcp:$p\s*$"){throw "ADB conflict at $p"}
    if(!$entry.Count){
-    if(!$configure){Write-Warning 'Run START to link emulator';return $false}
+    if(!$configure){Write-Warning 'Run START to link Android device';return $false}
     & $adbc -s $serial reverse --no-rebind "tcp:$p" "tcp:$p" | Out-Null
     if($LASTEXITCODE){throw 'ADB reverse failed'}
    }

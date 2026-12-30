@@ -1,4 +1,4 @@
-# Cổng loopback cho Android qua adb reverse và Chrome. PostgreSQL chỉ có mạng Compose.
+# Mặc định bind loopback cho adb reverse / Cloudflare Tunnel; đặt MEDAI_BIND_HOST=0.0.0.0 để mở mạng LAN cho điện thoại thật. PostgreSQL chỉ có mạng Compose.
 services:
   db:
     image: medai13/db:r4
@@ -40,11 +40,13 @@ services:
       STORAGE_ROOT: /private
       PDF_FONT_REGULAR: /srv/medai/fonts/Roboto-regular.ttf
       PDF_FONT_BOLD: /srv/medai/fonts/Roboto-bold.ttf
+      CORS_ORIGINS: ${MEDAI_CORS_ORIGINS:-}
+      TRUST_PROXY: ${MEDAI_TRUST_PROXY:-loopback, uniquelocal}
       TZ: Asia/Ho_Chi_Minh
     volumes:
       - files:/private
       - ./seed:/seed:ro
-    ports: ["127.0.0.1:3396:3000"]
+    ports: ["${MEDAI_BIND_HOST:-127.0.0.1}:3396:3000"]
     healthcheck:
       test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/hello').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 4s
@@ -55,7 +57,7 @@ services:
     pull_policy: never
     depends_on:
       api: {condition: service_healthy}
-    ports: ["127.0.0.1:8136:80"]
+    ports: ["${MEDAI_BIND_HOST:-127.0.0.1}:8136:80"]
     healthcheck:
       test: ["CMD-SHELL","wget -qO- http://127.0.0.1/api/hello >/dev/null && test -s /usr/share/nginx/html/main.dart.js"]
       interval: 4s

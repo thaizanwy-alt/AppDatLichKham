@@ -24,6 +24,9 @@ export class VisitActionDto {
 export class RejectVisitDto extends VisitActionDto {
   @IsString() @MaxLength(2000) reason!: string;
 }
+export class CancelVisitDto extends VisitActionDto {
+  @IsString() @MaxLength(2000) reason!: string;
+}
 export class EncounterDto extends VisitActionDto {
   @IsString() @MaxLength(10000) observations!: string;
   @IsString() @MaxLength(10000) conclusion!: string;

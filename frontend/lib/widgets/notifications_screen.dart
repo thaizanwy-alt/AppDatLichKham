@@ -9,6 +9,7 @@ import '../services/patient_notification_count.dart';
 import '../services/api_client.dart';
 import 'api_error.dart';
 import 'profile_app_bar.dart';
+import 'status_notice.dart';
 import 'visit_detail_screen.dart';
 import 'followup_screens.dart';
 
@@ -24,6 +25,10 @@ String notificationTitle(Map item) => switch (item['type']) {
   'RESCHEDULED' => 'Lịch đã đổi, đang chờ xác nhận',
   'CONFIRMED' => 'Bác sĩ đã xác nhận lịch',
   'REJECTED' => 'Bác sĩ đã từ chối lịch',
+  'CLINIC_CANCEL' =>
+    item['cancelSource'] == 'DOCTOR'
+        ? 'Bác sĩ đã hủy lịch hẹn'
+        : labels['CLINIC_CANCEL'] ?? 'Hủy do cơ sở khám',
   'RESULT_CORRECTED' => 'Kết quả khám đã được đính chính',
   'RESULT_AVAILABLE' => 'Đã có kết quả khám',
   _ => labels[item['type']] ?? 'Thông báo lượt khám',
@@ -276,77 +281,183 @@ class _NotificationsState extends State<NotificationsScreen>
     }
   }
 
-  Widget _card(Map item) => Card(
-    key: ValueKey('notification-${item['id']}'),
-    margin: const EdgeInsets.only(bottom: 8),
-    color: item['readAt'] == null ? const Color(0xFFE9F5F1) : null,
-    child: InkWell(
-      onTap: _opening ? null : () => _open(item),
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  item['readAt'] == null
-                      ? Icons.mark_email_unread_outlined
-                      : Icons.mark_email_read_outlined,
-                  color: Colors.teal,
+  Widget _card(Map item) {
+    final unread = item['readAt'] == null;
+    final style = noticeStyleFor(
+      item['type'] as String?,
+      cancelSource: item['cancelSource'] as String?,
+    );
+    final reasonText = item['reason']?.toString().trim() ?? '';
+    return Card(
+      key: ValueKey('notification-${item['id']}'),
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: unread ? 1.5 : 0.4,
+      color: unread ? style.tint : Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: unread
+              ? style.accent.withValues(alpha: 0.35)
+              : const Color(0xFFDDE7E7),
+        ),
+      ),
+      child: InkWell(
+        onTap: _opening ? null : () => _open(item),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: unread
+                    ? style.accent
+                    : style.accent.withValues(alpha: 0.45),
+                width: 4,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: style.accent.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(style.icon, color: style.accent, size: 19),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: style.accent.withValues(alpha: 0.13),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                style.badge,
+                                style: TextStyle(
+                                  color: style.accent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (unread)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: style.accent,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'Mới',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          notificationTitle(item),
+                          style: TextStyle(
+                            color: const Color(0xFF142F38),
+                            fontSize: 14.5,
+                            fontWeight: unread
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (item['doctorName'] is String)
+                Text(
+                  doctorDisplayName(
+                    item['doctorName'],
+                    item['doctorId'] as int? ?? 0,
+                  ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
+              Text(
+                '${item['type'] == 'FOLLOWUP_PROPOSED' ? 'Lượt nguồn' : 'Lịch/lượt'} #${item['appointmentId']}${item['recommendationId'] == null ? '' : ' · Đề nghị #${item['recommendationId']}'}',
+              ),
+              if ((item['type'] == 'REJECTED' ||
+                      item['type'] == 'CLINIC_CANCEL') &&
+                  reasonText.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 6, bottom: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border(
+                      left: BorderSide(color: style.accent, width: 3),
+                    ),
+                  ),
                   child: Text(
-                    notificationTitle(item),
+                    'Lý do: ${item['reason']}',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontWeight: item['readAt'] == null
-                          ? FontWeight.bold
-                          : FontWeight.w500,
+                      color: style.accent,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            if (item['doctorName'] is String)
+              const SizedBox(height: 4),
               Text(
-                doctorDisplayName(
-                  item['doctorName'],
-                  item['doctorId'] as int? ?? 0,
+                '${notificationTime(item)} · ${unread ? 'Chưa đọc' : 'Đã đọc'}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                item['type'] == 'FOLLOWUP_PROPOSED'
+                    ? 'Xem đề nghị tái khám'
+                    : item['type'] == 'RESULT_AVAILABLE'
+                    ? 'Xem kết quả khám'
+                    : 'Xem chi tiết lịch',
+                style: TextStyle(
+                  color: style.accent,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            Text(
-              '${item['type'] == 'FOLLOWUP_PROPOSED' ? 'Lượt nguồn' : 'Lịch/lượt'} #${item['appointmentId']}${item['recommendationId'] == null ? '' : ' · Đề nghị #${item['recommendationId']}'}',
-            ),
-            if (item['type'] == 'REJECTED' &&
-                item['reason'] is String &&
-                item['reason'].toString().trim().isNotEmpty)
-              Text(
-                'Lý do: ${item['reason']}',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-            Text(
-              '${notificationTime(item)} · ${item['readAt'] == null ? 'Chưa đọc' : 'Đã đọc'}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              item['type'] == 'FOLLOWUP_PROPOSED'
-                  ? 'Xem đề nghị tái khám'
-                  : item['type'] == 'RESULT_AVAILABLE'
-                  ? 'Xem kết quả khám'
-                  : 'Xem chi tiết lịch',
-              style: const TextStyle(color: Color(0xFF00695C)),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: profileAppBar(

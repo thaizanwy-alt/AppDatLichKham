@@ -43,7 +43,7 @@ class Read {
 }
 const inbox = `WITH notices AS (
 SELECT 'h'||h.id AS key,h.action,h.created,h.leave_id,c.booking FROM coordination_history h LEFT JOIN appointment_reassignment c ON c.id=h.coordination LEFT JOIN doctor_leave_request l ON l.id=h.leave_id LEFT JOIN "shiftAssignment" s ON s.id=l.assignment WHERE ($1::int IS NULL OR h.notify=$1 OR s."doctorId"=$1 OR c.original=$1)
-UNION ALL SELECT 'e'||e.id,e.action,e."createdAt",NULL,e."appointmentId" FROM appointment_event e WHERE (e.action IN ('CANCELLED','RESCHEDULED','UPDATED','PAUSE','RESUME') OR e.action LIKE 'HAND_%') AND ($1 IS NULL OR e."doctorId"=$1 OR (e."nextDoctor"=$1 AND e.action IN ('HAND_CONSENT','HAND_ACCEPT','HAND_DECLINE')))
+UNION ALL SELECT 'e'||e.id,e.action,e."createdAt",NULL,e."appointmentId" FROM appointment_event e WHERE (e.action IN ('CANCELLED','RESCHEDULED','UPDATED','PAUSE','RESUME') OR (e.action='CLINIC_CANCEL' AND e.actor IS NOT NULL AND $1 IS NULL) OR e.action LIKE 'HAND_%') AND ($1 IS NULL OR e."doctorId"=$1 OR (e."nextDoctor"=$1 AND e.action IN ('HAND_CONSENT','HAND_ACCEPT','HAND_DECLINE')))
 UNION ALL SELECT 'a'||a.id,'BOOKED',a."apTime" AT TIME ZONE 'Asia/Ho_Chi_Minh',NULL,a.id FROM appointment a WHERE ($1 IS NULL OR a."doctorId"=$1) AND a."confirmCondition"=0
 UNION ALL SELECT 'x'||o.id,'EXPIRED',o.expires,c.leave_id,c.booking FROM appointment_reassignment_offer o JOIN appointment_reassignment c ON c.id=o.coordination WHERE o.state='SENT' AND o.expires<=clock_timestamp() AND ($1 IS NULL OR c.original=$1)
 UNION ALL SELECT 'l'||i.id,'LOCK',i.created,NULL,NULL FROM care_internal i WHERE i.action='LOCK' AND $1 IS NULL

@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../views/admin/admin_records_screen.dart';
 
 import 'coordination_page.dart';
 import 'visit_detail_screen.dart';
 import 'doctor_leave.dart';
 import 'admin_coordination.dart';
+import 'status_notice.dart';
 
 const careNames = {
   'PAUSED': 'Tạm gián đoạn',
@@ -255,20 +258,71 @@ class StaffBell extends StatefulWidget {
   State<StaffBell> createState() => _Bell();
 }
 
-class _Bell extends State<StaffBell> {
+class _Bell extends State<StaffBell> with WidgetsBindingObserver {
   int count = 0;
+  bool _foreground = true;
+  bool _fetching = false;
+  Timer? _pollTimer;
+
   @override
   void initState() {
     super.initState();
-    refresh();
+    WidgetsBinding.instance.addObserver(this);
+    ApiService.appointmentChanges.addListener(_onChanged);
+    _schedulePoll();
+    unawaited(refresh());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    ApiService.appointmentChanges.removeListener(_onChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground) unawaited(refresh());
+  }
+
+  void _onChanged() {
+    if (mounted) unawaited(refresh());
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(refresh());
+      }
+    });
   }
 
   Future<void> refresh() async {
+    if (!mounted || _fetching || !ApiService.auth.hasSession) return;
+    final epoch = ApiService.auth.navigationEpoch;
+    _fetching = true;
     try {
       final r = await ApiService.auth.api.json('GET', '/care/alerts');
-      if (mounted) setState(() => count = r['count']);
+      if (mounted &&
+          ApiService.auth.hasSession &&
+          ApiService.auth.navigationEpoch == epoch &&
+          r is Map &&
+          r['count'] is int) {
+        final next = r['count'] as int;
+        if (next != count) setState(() => count = next);
+      }
     } catch (_) {
-      if (mounted) setState(() => count = 0);
+      // Keep last known count on transient network error.
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -330,55 +384,195 @@ class _Alerts extends State<Alerts> {
       ),
       if (data['rows'].isEmpty) const Text('Không còn thông báo'),
       for (final r in data['rows'])
-        tile(
-          "${r['seen'] == null ? 'Chưa đọc · ' : ''}${labels[r['action']] ?? 'Cập nhật lịch'}",
-          [
-            if (r['booking'] != null) 'Lịch #${r['booking']}',
-            if (r['leave_id'] != null) 'Đơn #${r['leave_id']}',
-            if (r['action'] != 'BOOKED') stamp(r['created']),
-          ].join(' · '),
-          tap: () async {
-            try {
-              await read(p, r['key']);
-              if (!p.mounted) return;
-              final id = r['booking'], l = r['leave_id'];
-              if (id == null) {
-                await p.open(
-                  l == null
-                      ? CareQueue(admin: widget.admin)
-                      : widget.admin
-                      ? review(l)
-                      : myLeave(),
-                );
-              } else if (widget.admin &&
-                  [
-                    'LEAVE_IMPACT',
-                    'NEW_OFFER',
-                    'OTHER_REQUEST',
-                    'EXPIRED',
-                    'OFFER_REVOKED',
-                    'CLINIC_CANCEL',
-                    'REASSIGNED',
-                  ].contains(r['action'])) {
-                await p.open(queue(l));
-              } else if (widget.admin || r['action'] == 'HAND_CONSENT') {
-                await p.open(
-                  careDetail(id, admin: widget.admin, doctor: !widget.admin),
-                );
-              } else {
-                await p.open(
-                  VisitDetailScreen(appointmentId: id, isDoctor: true),
-                );
-              }
-            } catch (_) {
-              if (p.mounted) {
-                ScaffoldMessenger.of(p.context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Không thể mở thông báo. Vui lòng tải lại.'),
+        Builder(
+          builder: (_) {
+            final isUnread = r['seen'] == null;
+            final isDoctorCancel =
+                r['action'] == 'CLINIC_CANCEL' &&
+                r['leave_id'] == null &&
+                '${r['key']}'.startsWith('e');
+            final style = noticeStyleFor(
+              r['action'] as String?,
+              cancelSource: isDoctorCancel ? 'DOCTOR' : null,
+            );
+            final title =
+                "${isUnread ? 'Chưa đọc · ' : ''}${isDoctorCancel ? 'Bác sĩ đã hủy lịch hẹn' : (labels[r['action']] ?? 'Cập nhật lịch')}";
+            final subtitle = [
+              if (r['booking'] != null) 'Lịch #${r['booking']}',
+              if (r['leave_id'] != null) 'Đơn #${r['leave_id']}',
+              if (r['action'] != 'BOOKED') stamp(r['created']),
+            ].join(' · ');
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              elevation: isUnread ? 1.5 : 0.4,
+              color: isUnread ? style.tint : Colors.white,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: isUnread
+                      ? style.accent.withValues(alpha: 0.35)
+                      : const Color(0xFFDDE7E7),
+                ),
+              ),
+              child: InkWell(
+                onTap: () async {
+                  try {
+                    await read(p, r['key']);
+                    if (!p.mounted) return;
+                    final id = r['booking'], l = r['leave_id'];
+                    if (id == null) {
+                      await p.open(
+                        l == null
+                            ? CareQueue(admin: widget.admin)
+                            : widget.admin
+                            ? review(l)
+                            : myLeave(),
+                      );
+                    } else if (widget.admin &&
+                        r['action'] == 'CLINIC_CANCEL' &&
+                        l == null &&
+                        '${r['key']}'.startsWith('e')) {
+                      await p.open(adminAppointmentRecordScreen(id));
+                    } else if (widget.admin &&
+                        [
+                          'LEAVE_IMPACT',
+                          'NEW_OFFER',
+                          'OTHER_REQUEST',
+                          'EXPIRED',
+                          'OFFER_REVOKED',
+                          'CLINIC_CANCEL',
+                          'REASSIGNED',
+                        ].contains(r['action'])) {
+                      await p.open(queue(l));
+                    } else if (widget.admin || r['action'] == 'HAND_CONSENT') {
+                      await p.open(
+                        careDetail(
+                          id,
+                          admin: widget.admin,
+                          doctor: !widget.admin,
+                        ),
+                      );
+                    } else {
+                      await p.open(
+                        VisitDetailScreen(appointmentId: id, isDoctor: true),
+                      );
+                    }
+                  } catch (_) {
+                    if (p.mounted) {
+                      ScaffoldMessenger.of(p.context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Không thể mở thông báo. Vui lòng tải lại.',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                },
+                child: Container(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(
+                        color: isUnread
+                            ? style.accent
+                            : style.accent.withValues(alpha: 0.45),
+                        width: 4,
+                      ),
+                    ),
                   ),
-                );
-              }
-            }
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: style.accent.withValues(alpha: 0.14),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(style.icon, color: style.accent, size: 19),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: style.accent.withValues(alpha: 0.13),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    style.badge,
+                                    style: TextStyle(
+                                      color: style.accent,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (isUnread)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: style.accent,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      'Mới',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: const Color(0xFF142F38),
+                                fontWeight: isUnread
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle,
+                                style: const TextStyle(
+                                  color: Color(0xFF476066),
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, color: Color(0xFF5D767D)),
+                    ],
+                  ),
+                ),
+              ),
+            );
           },
         ),
       Wrap(

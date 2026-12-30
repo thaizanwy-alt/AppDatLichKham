@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../widgets/result_versions.dart';
 import 'package:flutter/material.dart';
 
@@ -176,6 +177,36 @@ class _AdminPatientsScreenState extends State<AdminPatientsScreen> {
   );
 }
 
+Widget adminAppointmentRecordScreen(int id) => _AdminRecord(
+  title: 'Hành chính lịch #$id',
+  path: '/admin/appointments/$id',
+  fields: (record) => {
+    'Bệnh nhân': record['patientName'],
+    'Bác sĩ': record['doctorName'],
+    if (record['resultMeta'] case final Map r) ...{
+      'Kết quả': 'V${r["version"]} · BS-${r["author"] ?? "—"}',
+      'Phát hành': issueTime(r['first']),
+      'Cập nhật': issueTime(r['issued']),
+      'PDF': switch (r['status']) {
+        'ready' => 'Sẵn sàng',
+        'failed' => 'Tạo thất bại',
+        _ => 'Chờ tạo',
+      },
+    },
+    'Giờ khám': _schedule(record),
+    'Trạng thái': ClinicStatus.appointment(
+      (record['workflowStatus'] ?? record['confirmCondition']) as int,
+      source: record['cancelSource'],
+      care: record['care'],
+    ),
+    if (record['cancelReason'] case final String reason
+        when reason.trim().isNotEmpty)
+      (record['confirmCondition'] == -1 ? 'Lý do từ chối' : 'Lý do hủy'):
+          reason.trim(),
+    'Nơi khám': record['address'],
+  },
+);
+
 class AdminAppointmentsScreen extends StatefulWidget {
   final String? date;
   final int? status;
@@ -186,42 +217,24 @@ class AdminAppointmentsScreen extends StatefulWidget {
       _AdminAppointmentsScreenState();
 }
 
-class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
+class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen>
+    with WidgetsBindingObserver {
   late Future<dynamic> _page, _doctors;
   final _lookup = TextEditingController();
   String? _invalidId;
   bool _opening = false;
+  bool _foreground = true;
+  bool _polling = false;
+  Timer? _pollTimer;
   @override
   void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _lookup.dispose();
     super.dispose();
   }
 
-  _AdminRecord _appointment(int id) => _AdminRecord(
-    title: 'Hành chính lịch #${id}',
-    path: '/admin/appointments/${id}',
-    fields: (record) => {
-      'Bệnh nhân': record['patientName'],
-      'Bác sĩ': record['doctorName'],
-      if (record['resultMeta'] case final Map r) ...{
-        'Kết quả': 'V${r["version"]} · BS-${r["author"] ?? "—"}',
-        'Phát hành': issueTime(r['first']),
-        'Cập nhật': issueTime(r['issued']),
-        'PDF': switch (r['status']) {
-          'ready' => 'Sẵn sàng',
-          'failed' => 'Tạo thất bại',
-          _ => 'Chờ tạo',
-        },
-      },
-      'Giờ khám': _schedule(record),
-      'Trạng thái': ClinicStatus.appointment(
-        (record['workflowStatus'] ?? record['confirmCondition']) as int,
-        source: record['cancelSource'],
-        care: record['care'],
-      ),
-      'Nơi khám': record['address'],
-    },
-  );
+  Widget _appointment(int id) => adminAppointmentRecordScreen(id);
   // Tra thẳng mã lịch thay vì tìm trong một trang có thể chưa chứa lịch đó.
   Future<void> _openId() async {
     if (_opening) return;
@@ -238,6 +251,7 @@ class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
       await Navigator.of(
         context,
       ).push<void>(MaterialPageRoute(builder: (_) => _appointment(id)));
+      if (mounted) _reload();
     } finally {
       _opening = false;
     }
@@ -261,10 +275,58 @@ class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _date = widget.date;
     _status = widget.status;
     _page = _load();
     _doctors = ApiService.auth.api.json('GET', '/admin/doctors');
+    _schedulePoll();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground) unawaited(_silentPoll());
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_silentPoll());
+      }
+    });
+  }
+
+  Future<void> _silentPoll() async {
+    if (!mounted || _polling || !ApiService.auth.hasSession) return;
+    final epoch = ApiService.auth.navigationEpoch;
+    final date = _date, status = _status, doctorId = _doctorId, offset = _offset;
+    _polling = true;
+    try {
+      final fresh = await _load();
+      if (!mounted ||
+          !ApiService.auth.hasSession ||
+          ApiService.auth.navigationEpoch != epoch ||
+          date != _date ||
+          status != _status ||
+          doctorId != _doctorId ||
+          offset != _offset) {
+        return;
+      }
+      setState(() {
+        _page = Future<dynamic>.value(fresh);
+      });
+    } catch (_) {
+      // Keep current list on transient background poll failure.
+    } finally {
+      _polling = false;
+    }
   }
 
   void _reload({int? offset}) {
@@ -272,6 +334,18 @@ class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
       if (offset != null) _offset = offset;
       _page = _load()..ignore();
     });
+  }
+
+  Future<void> _refresh() async {
+    final future = _load();
+    setState(() {
+      _page = future..ignore();
+    });
+    try {
+      await future;
+    } catch (_) {
+      // Handled by FutureBuilder.
+    }
   }
 
   // Giữ ngày đang lọc để khi đổi trang vẫn tra đúng khoảng khám.
@@ -293,11 +367,23 @@ class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: adminBackground,
-    appBar: adminAppBar('Lịch khám phòng khám'),
+    appBar: adminAppBar(
+      'Lịch khám phòng khám',
+      actions: [
+        IconButton(
+          tooltip: 'Làm mới danh sách',
+          onPressed: _reload,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
     body: AdminContentWidth(
-      child: CustomScrollView(
-        key: ValueKey(_offset),
-        slivers: [
+      child: RefreshIndicator(
+        onRefresh: _refresh,
+        child: CustomScrollView(
+          key: ValueKey(_offset),
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
           SliverPadding(
             padding: adminPagePadding,
             sliver: SliverToBoxAdapter(
@@ -451,14 +537,18 @@ class _AdminAppointmentsScreenState extends State<AdminAppointmentsScreen> {
                 source: row['cancelSource'],
                 care: row['care'],
               ),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => _appointment(row['id'] as int),
-                ),
-              ),
+              onTap: () async {
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => _appointment(row['id'] as int),
+                  ),
+                );
+                if (mounted) _reload();
+              },
             ),
           ),
         ],
+      ),
       ),
     ),
   );
@@ -597,13 +687,67 @@ class _AdminRecord extends StatefulWidget {
   State<_AdminRecord> createState() => _AdminRecordState();
 }
 
-class _AdminRecordState extends State<_AdminRecord> {
+class _AdminRecordState extends State<_AdminRecord>
+    with WidgetsBindingObserver {
   late Future<dynamic> _record;
+  bool _foreground = true;
+  bool _polling = false;
+  Timer? _pollTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _record = ApiService.auth.api.json('GET', widget.path);
+    _schedulePoll();
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground) unawaited(_silentPoll());
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_silentPoll());
+      }
+    });
+  }
+
+  Future<void> _silentPoll() async {
+    if (!mounted || _polling || !ApiService.auth.hasSession) return;
+    final epoch = ApiService.auth.navigationEpoch;
+    _polling = true;
+    try {
+      final fresh = await ApiService.auth.api.json('GET', widget.path);
+      if (!mounted ||
+          !ApiService.auth.hasSession ||
+          ApiService.auth.navigationEpoch != epoch) {
+        return;
+      }
+      setState(() {
+        _record = Future<dynamic>.value(fresh);
+      });
+    } catch (_) {
+      // Keep last rendered record on transient poll error.
+    } finally {
+      _polling = false;
+    }
   }
 
   void _reload() {
@@ -614,10 +758,31 @@ class _AdminRecordState extends State<_AdminRecord> {
     });
   }
 
+  Future<void> _refresh() async {
+    final record = ApiService.auth.api.json('GET', widget.path);
+    setState(() {
+      _record = record..ignore();
+    });
+    try {
+      await record;
+    } catch (_) {
+      // Handled by FutureBuilder.
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: adminBackground,
-    appBar: adminAppBar(widget.title),
+    appBar: adminAppBar(
+      widget.title,
+      actions: [
+        IconButton(
+          tooltip: 'Làm mới',
+          onPressed: _reload,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
     body: AdminContentWidth(
       maxWidth: 820,
       child: FutureBuilder(
@@ -632,17 +797,21 @@ class _AdminRecordState extends State<_AdminRecord> {
               retry: _reload,
             );
           }
-          return ListView(
-            padding: adminPagePadding,
-            children: [
-              AdminSection(
-                children: [
-                  for (final field
-                      in widget.fields(snapshot.data as Map).entries)
-                    AdminFact(field.key, field.value),
-                ],
-              ),
-            ],
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: adminPagePadding,
+              children: [
+                AdminSection(
+                  children: [
+                    for (final field
+                        in widget.fields(snapshot.data as Map).entries)
+                      AdminFact(field.key, field.value),
+                  ],
+                ),
+              ],
+            ),
           );
         },
       ),

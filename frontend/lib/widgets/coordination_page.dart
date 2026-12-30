@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/booking_time.dart';
 import '../services/api_service.dart';
@@ -69,13 +70,19 @@ class CoordinationPage extends StatefulWidget {
   State<CoordinationPage> createState() => CoordinationState();
 }
 
-class CoordinationState extends State<CoordinationPage> {
+class CoordinationState extends State<CoordinationPage>
+    with WidgetsBindingObserver {
   late Future<dynamic> data;
   bool busy = false;
+  bool _foreground = true;
+  bool _polling = false;
+  Timer? _pollTimer;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     reload();
+    _schedulePoll();
   }
 
   @override
@@ -84,17 +91,84 @@ class CoordinationState extends State<CoordinationPage> {
     if (oldWidget.path != widget.path) reload();
   }
 
-  void reload() {
-    final uri = Uri.parse(widget.path);
-    data = ApiService.auth.api.json(
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _schedulePoll();
+    if (_foreground) unawaited(_silentPoll());
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!mounted || !_foreground) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted &&
+          _foreground &&
+          !busy &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        unawaited(_silentPoll());
+      }
+    });
+  }
+
+  Future<dynamic> _fetchPath(String path) {
+    final uri = Uri.parse(path);
+    return ApiService.auth.api.json(
       'GET',
       uri.path,
       query: uri.queryParameters,
     );
   }
 
+  void reload() {
+    data = _fetchPath(widget.path);
+  }
+
+  Future<void> _silentPoll() async {
+    if (!mounted || busy || _polling || !ApiService.auth.hasSession) return;
+    final epoch = ApiService.auth.navigationEpoch;
+    final path = widget.path;
+    _polling = true;
+    try {
+      final fresh = await _fetchPath(path);
+      if (!mounted ||
+          !ApiService.auth.hasSession ||
+          ApiService.auth.navigationEpoch != epoch ||
+          path != widget.path) {
+        return;
+      }
+      setState(() {
+        data = Future<dynamic>.value(fresh);
+      });
+    } catch (_) {
+      // Keep current content on transient background refresh error.
+    } finally {
+      _polling = false;
+    }
+  }
+
   void refresh() {
     if (mounted) setState(reload);
+  }
+
+  Future<void> _pullRefresh() async {
+    final next = _fetchPath(widget.path);
+    setState(() {
+      data = next..ignore();
+    });
+    try {
+      await next;
+    } catch (_) {
+      // Handled by FutureBuilder.
+    }
   }
 
   Future<void> open(Widget child) async {
@@ -155,6 +229,7 @@ class CoordinationState extends State<CoordinationPage> {
         path,
         body: {...body, if (reason) 'reason': why},
       );
+      if (path != '/care/read') ApiService.appointmentChanges.value++;
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -201,9 +276,12 @@ class CoordinationState extends State<CoordinationPage> {
           constraints: const BoxConstraints(maxWidth: 900),
           child: AbsorbPointer(
             absorbing: busy,
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
+            child: RefreshIndicator(
+              onRefresh: _pullRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                children: [
                 if (widget.header != null) widget.header!,
                 if (busy) const LinearProgressIndicator(),
                 FutureBuilder<dynamic>(
@@ -232,7 +310,8 @@ class CoordinationState extends State<CoordinationPage> {
                     );
                   },
                 ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

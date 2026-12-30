@@ -43,6 +43,7 @@ String appointmentStatus(int code, [String? source, String? care]) =>
           'SELF' => 'Bệnh nhân đã hủy',
           'ADMIN' => 'Cơ sở khám đã hủy',
           'CHANGE' => 'Bệnh nhân hủy do đổi ca',
+          'DOCTOR' => 'Bác sĩ đã hủy',
           _ => 'Đã hủy',
         },
         _ => 'Trạng thái chưa xác định',

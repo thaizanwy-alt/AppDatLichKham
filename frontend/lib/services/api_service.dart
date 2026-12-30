@@ -114,7 +114,11 @@ class ApiService {
       _api.book(data);
   static Future<Map<String, dynamic>> submitBooking(
     Map<String, dynamic> data,
-  ) => _api.submitBooking(data);
+  ) async {
+    final result = await _api.submitBooking(data);
+    appointmentChanges.value++;
+    return result;
+  }
   static Future<List<String>> getTimeSlots() => _api.timeSlots();
   static Future<Map<String, dynamic>> getAvailability(
     String date, {
@@ -127,10 +131,15 @@ class ApiService {
     dateTime,
     excludeAppointmentId: excludeAppointmentId,
   );
-  static Future<void> updateBooking(int id, Map<String, dynamic> data) =>
-      _api.updateBooking(id, data);
-  static Future<void> cancelBooking(int id, {int? revision}) =>
-      _api.cancelBooking(id, revision: revision);
+  static Future<void> updateBooking(int id, Map<String, dynamic> data) async {
+    await _api.updateBooking(id, data);
+    appointmentChanges.value++;
+  }
+
+  static Future<void> cancelBooking(int id, {int? revision}) async {
+    await _api.cancelBooking(id, revision: revision);
+    appointmentChanges.value++;
+  }
   // Coalesce only concurrent readers for the exact same session and revision.
   static final _pendingLists =
       <(HealthcareApi, int, int, int), Future<List<dynamic>>>{};
