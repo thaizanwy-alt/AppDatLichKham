@@ -20,6 +20,8 @@
 
 ## 1. Cấu hình & chạy Backend (`backend/`)
 
+> Nếu đã chạy sẵn Backend bằng Docker R4 (cổng `3396`) hoặc nối vào link LAN/Tunnel của thành viên khác thì bỏ qua bước này và chạy thẳng **Bước 2 (Frontend)**.
+
 1. Tạo một database PostgreSQL 18 trống mới (tên chỉ gồm `[a-z0-9_]`, không dùng `postgres`, `dacn_db`, `template0`, `template1`).
 2. Sao chép `backend/.env.example` → `backend/.env` và điền:
    - `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME`
@@ -75,14 +77,14 @@ Các cờ `--dart-define` chính:
   flutter run -d <device_id> --dart-define=API_BASE_URL=http://127.0.0.1:3000 --dart-define=MEDAI_CHAT_V3=true --dart-define=MEDAI_CHAT_55=true
   ```
   Build APK debug R4: `flutter build apk --debug --no-pub --dart-define=API_BASE_URL=http://127.0.0.1:3396 --dart-define=MEDAI_CHAT_V3=true --dart-define=MEDAI_CHAT_55=true`
-- **Máy thật qua Wi-Fi LAN:** chạy `ops/docker/START_LAN.cmd` (mở Windows Firewall TCP `8136`, `3396`).
+- **Máy thật qua Wi-Fi LAN:** chạy `ops/docker/START_LAN.cmd` (mở Windows Firewall TCP `8136`, `3396`) — script tự in **mã QR** và lưu `.runtime/qr_lan.png` để quét trực tiếp vào FE.
   - Trình duyệt Chrome: mở `http://<IP_LAN>:8136/`.
   - App APK: vào **Cấu hình máy chủ** ở màn Chọn vai trò → nhập `http://<IP_LAN>:3396` → **Kiểm tra kết nối** → **Lưu**.
 
 ### iOS (Máy thật qua Safari)
 Repo chưa có thư mục native `frontend/ios/`, nên trên iOS chạy trực tiếp cổng Web 3 vai trò bằng Safari:
-- **Khuyên dùng (HTTPS Tunnel):** chạy `ops/docker/START_LAN.cmd -Tunnel` (cần cài `cloudflared`), mở `https://<ten>.trycloudflare.com/` trên Safari.
-- **Cùng Wi-Fi (LAN):** chạy `ops/docker/START_LAN.cmd`, mở `http://<IP_LAN>:8136/` trên Safari.
+- **Khuyên dùng (HTTPS Tunnel):** chạy `ops/docker/START_LAN.cmd -Tunnel` (Cloudflare) hoặc `ops/docker/START_LAN.cmd -SshTunnel` (dự phòng `localhost.run` qua SSH nếu Cloudflare lỗi DNS) — script tự in **mã QR** và lưu `.runtime/qr_tunnel.png`.
+- **Cùng Wi-Fi (LAN):** chạy `ops/docker/START_LAN.cmd`, quét mã QR hoặc mở `http://<IP_LAN>:8136/` trên Safari.
 
 ---
 
@@ -91,7 +93,7 @@ Repo chưa có thư mục native `frontend/ios/`, nên trên iOS chạy trực t
 Giải nén bộ cài `MedAI-Nhom13-Docker-r4.zip` ra thư mục mới (không chạy `SETUP.cmd` trực tiếp trong repo Git):
 
 1. `SETUP.cmd` — cài đặt lần đầu, sinh tài khoản demo tại `TAI_KHOAN_DEMO.txt`.
-2. `START.cmd` (loopback), `START_LAN.cmd` (LAN), hoặc `START_LAN.cmd -Tunnel` (HTTPS Tunnel).
+2. `START.cmd` (loopback), `START_LAN.cmd` (LAN + QR), `START_LAN.cmd -Tunnel` (Cloudflare + QR), hoặc `START_LAN.cmd -SshTunnel` (SSH `localhost.run` + QR).
 3. `CHECK.cmd` — kiểm tra dịch vụ (Web `http://127.0.0.1:8136/`, API `http://127.0.0.1:3396/`).
 4. `STOP.cmd` — dừng container (giữ nguyên volume dữ liệu).
 
