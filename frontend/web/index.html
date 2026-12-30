@@ -33,8 +33,144 @@
 
   <title>MedAI · Phòng khám</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #f4f9f8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    #medai-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      text-align: center;
+      background: #f4f9f8;
+      color: #0f3d3e;
+    }
+    .medai-spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #cfe7e5;
+      border-top-color: #008080;
+      border-radius: 50%;
+      animation: medai-spin 0.85s linear infinite;
+    }
+    @keyframes medai-spin {
+      to { transform: rotate(360deg); }
+    }
+    #medai-splash-title {
+      font-size: 17px;
+      font-weight: 600;
+    }
+    #medai-splash-msg {
+      font-size: 13px;
+      color: #466365;
+      max-width: 320px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    #medai-splash-retry {
+      display: none;
+      margin-top: 8px;
+      padding: 10px 18px;
+      border: none;
+      border-radius: 8px;
+      background: #008080;
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .medai-noscript {
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: #f4f9f8;
+      color: #7f1d1d;
+      text-align: center;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+  </style>
 </head>
 <body>
+  <div id="medai-splash" role="status" aria-live="polite">
+    <div class="medai-spinner" id="medai-splash-spin"></div>
+    <div id="medai-splash-title">Đang tải MedAI…</div>
+    <div id="medai-splash-msg">Lần đầu mở trên điện thoại mất vài giây</div>
+    <button id="medai-splash-retry" type="button" onclick="location.reload()">Tải lại trang</button>
+  </div>
+  <noscript>
+    <div class="medai-noscript">
+      Trình duyệt đang chặn JavaScript (ví dụ Brave Shields). Vui lòng bật JavaScript hoặc mở bằng Safari / Chrome để sử dụng MedAI.
+    </div>
+  </noscript>
+  <script>
+    (function () {
+      var done = false;
+      function getEl(id) { return document.getElementById(id); }
+      function hideSplash() {
+        if (done) return;
+        done = true;
+        var el = getEl('medai-splash');
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      }
+      function showError(msg) {
+        if (done) return;
+        var spin = getEl('medai-splash-spin');
+        var title = getEl('medai-splash-title');
+        var body = getEl('medai-splash-msg');
+        var btn = getEl('medai-splash-retry');
+        if (spin) spin.style.display = 'none';
+        if (title) title.textContent = 'Không thể khởi động MedAI';
+        if (body) body.textContent = msg || 'Kết nối bị gián đoạn khi tải tài nguyên. Vui lòng thử lại.';
+        if (btn) btn.style.display = 'inline-block';
+      }
+      window.__medaiHideSplash = hideSplash;
+      window.__medaiBootError = showError;
+      window.addEventListener('flutter-first-frame', hideSplash, { once: true });
+      window.addEventListener('error', function (e) {
+        if (!done && e && e.message) showError(String(e.message));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        if (!done) {
+          var reason = e && e.reason ? (e.reason.message || String(e.reason)) : 'Lỗi tải WebAssembly / JS';
+          showError(reason);
+        }
+      });
+      var ticks = 0;
+      var poll = setInterval(function () {
+        if (done) { clearInterval(poll); return; }
+        ticks++;
+        if (document.querySelector('flutter-view') || document.querySelector('flt-glass-pane')) {
+          hideSplash();
+          clearInterval(poll);
+          return;
+        }
+        if (ticks >= 120) clearInterval(poll);
+      }, 250);
+      setTimeout(function () {
+        if (!done) {
+          var body = getEl('medai-splash-msg');
+          var btn = getEl('medai-splash-retry');
+          if (body) body.textContent = 'Tải hơi chậm — kiểm tra mạng hoặc bấm Tải lại.';
+          if (btn) btn.style.display = 'inline-block';
+        }
+      }, 25000);
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

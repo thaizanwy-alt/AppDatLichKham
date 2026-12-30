@@ -10,4 +10,7 @@ _flutter.loader.load({
       'assets/assets/auth/roboto-regular.ttf#', document.baseURI
     ).href
   }
+}).catch(function (err) {
+  if (window.__medaiBootError) window.__medaiBootError(String(err));
+  throw err;
 });
